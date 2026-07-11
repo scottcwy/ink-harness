@@ -1,4 +1,5 @@
 import json
+import re
 from pathlib import Path
 
 import yaml
@@ -42,3 +43,27 @@ def resolve_project_path(project_root, configured_path):
     except ValueError as error:
         raise ValueError("path escapes project root") from error
     return resolved
+
+
+def parse_markdown_artifact(path):
+    text = Path(path).read_text(encoding="utf-8")
+    if not text.startswith("---\n"):
+        raise ValueError("missing YAML frontmatter")
+    try:
+        _, frontmatter, body = text.split("---\n", 2)
+    except ValueError as error:
+        raise ValueError("unterminated YAML frontmatter") from error
+    metadata = yaml.safe_load(frontmatter)
+    if not isinstance(metadata, dict):
+        raise ValueError("frontmatter must be a mapping")
+    headings = [match.group(1).strip() for match in re.finditer(r"^## (.+)$", body, re.MULTILINE)]
+    return metadata, body, headings
+
+
+def section_text(body, heading):
+    match = re.search(
+        rf"^## {re.escape(heading)}\s*$\n(.*?)(?=^## |\Z)",
+        body,
+        re.MULTILINE | re.DOTALL,
+    )
+    return match.group(1).strip() if match else ""
