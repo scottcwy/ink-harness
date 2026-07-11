@@ -8,7 +8,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from common import load_yaml, resolve_project_path, secret_key_errors
+from common import deep_merge, load_yaml, resolve_project_path, secret_key_errors
 
 
 ALLOWED_FIELDS = {
@@ -106,20 +106,21 @@ def validate_project_config(data, project_root, base_config=None):
     if not isinstance(data, dict):
         return ["configuration: expected mapping"]
 
-    errors = secret_key_errors(data)
-    errors.extend(_walk_unknown_fields(data))
+    candidate = deep_merge(base_config, data) if base_config is not None else data
+    errors = secret_key_errors(candidate)
+    errors.extend(_walk_unknown_fields(candidate))
 
     for section in sorted(REQUIRED_SECTIONS):
-        if section not in data:
+        if section not in candidate:
             errors.append(f"{section}: required")
 
-    commands = data.get("commands")
+    commands = candidate.get("commands")
     if isinstance(commands, dict):
         for name in sorted(REQUIRED_COMMANDS):
             if not commands.get(name):
                 errors.append(f"commands.{name}: required")
 
-    merge = data.get("merge")
+    merge = candidate.get("merge")
     if isinstance(merge, dict):
         if merge.get("normal_batch") not in {"auto", "manual"}:
             errors.append("merge.normal_batch: expected auto or manual")
@@ -128,7 +129,7 @@ def validate_project_config(data, project_root, base_config=None):
         for category in missing:
             errors.append(f"merge.require_human_approval: missing required category {category}")
 
-    documents = data.get("documents")
+    documents = candidate.get("documents")
     if isinstance(documents, dict):
         for name in ("product", "system", "adr_dir", "changes_dir"):
             configured = documents.get(name)
@@ -147,8 +148,8 @@ def validate_project_config(data, project_root, base_config=None):
     if base_config is not None:
         for path in PROTECTED_LIST_PATHS:
             protected = set(_nested(base_config, path) or [])
-            candidate = set(_nested(data, path) or [])
-            if not protected.issubset(candidate):
+            configured = set(_nested(candidate, path) or [])
+            if not protected.issubset(configured):
                 errors.append(
                     f"{'.'.join(path)}: local override cannot remove protected values"
                 )

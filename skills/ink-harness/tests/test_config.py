@@ -1,4 +1,3 @@
-import copy
 import importlib.util
 import tempfile
 import unittest
@@ -141,12 +140,16 @@ class ProjectConfigValidationTests(unittest.TestCase):
 
     def test_rejects_local_override_that_weakens_safety(self):
         base = valid_config()
-        override = copy.deepcopy(base)
-        override["safety"]["forbidden_source_patterns"] = []
+        override = {"safety": {"forbidden_source_patterns": []}}
         self.assertIn(
             "safety.forbidden_source_patterns: local override cannot remove protected values",
             self.validate(override, base_config=base),
         )
+
+    def test_accepts_partial_local_override(self):
+        base = valid_config()
+        override = {"worktrees": {"directory": ".local-worktrees"}}
+        self.assertEqual([], self.validate(override, base_config=base))
 
     def test_rejects_secret_shaped_keys(self):
         config = valid_config()

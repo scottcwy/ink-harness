@@ -1,5 +1,6 @@
 import json
 import re
+from copy import deepcopy
 from pathlib import Path
 
 import yaml
@@ -67,3 +68,13 @@ def section_text(body, heading):
         re.MULTILINE | re.DOTALL,
     )
     return match.group(1).strip() if match else ""
+
+
+def deep_merge(base, override):
+    result = deepcopy(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(result.get(key), dict):
+            result[key] = deep_merge(result[key], value)
+        else:
+            result[key] = deepcopy(value)
+    return result
