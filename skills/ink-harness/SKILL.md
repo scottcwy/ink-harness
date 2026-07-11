@@ -116,7 +116,7 @@ python3 <skill-root>/scripts/validate_design.py <implement-design.md> \
 
 Create one Mergeable Batch per independently verifiable pull request. Commits inside the PR must be coherent and revertible, but need not be independently production-ready.
 
-Each Batch declares exact files, interfaces, dependencies, Acceptance Criteria, verification, documentation impact, risk, rollback, and execution evidence.
+Each Batch declares exact project-relative files, interfaces, dependencies, Acceptance Criteria, verification, documentation impact, risk, rollback, and execution evidence. File paths are normalized before overlap checks, and Plan `change_id` must match its Design.
 
 Each `## Batch B-NN` begins with a `yaml batch-metadata` block containing its ID, parallel group, dependencies, files, public interfaces, schema/config changes and dependencies, Acceptance Criteria, ordering declaration, and execution evidence. Markdown prose does not replace this machine-readable block.
 

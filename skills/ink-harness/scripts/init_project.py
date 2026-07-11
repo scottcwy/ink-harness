@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -207,25 +208,14 @@ def build_config_proposal(project_root):
     }
 
 
-def _copy_if_missing(template_name, destination, created, root):
-    if destination.exists():
-        return
-    destination.write_text(
-        (TEMPLATE_DIR / template_name).read_text(encoding="utf-8"),
-        encoding="utf-8",
-    )
-    created.append(str(destination.relative_to(root)))
-
-
-def _ensure_gitignore(root):
+def _gitignore_content(root):
     entry = ".spec-harness/local.yaml"
     path = root / ".gitignore"
-    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
-    if entry not in lines:
-        with path.open("a", encoding="utf-8") as handle:
-            if lines and not path.read_text(encoding="utf-8").endswith("\n"):
-                handle.write("\n")
-            handle.write(f"{entry}\n")
+    content = path.read_text(encoding="utf-8") if path.exists() else ""
+    if entry in content.splitlines():
+        return None
+    separator = "\n" if content and not content.endswith("\n") else ""
+    return f"{content}{separator}{entry}\n".encode("utf-8")
 
 
 def _document_paths(root, config):
@@ -238,15 +228,24 @@ def _document_paths(root, config):
     }
 
 
-def _validate_generated_proposal(proposal):
+def _validate_adapter_in_shadow(config):
     with tempfile.TemporaryDirectory() as tempdir:
         shadow = Path(tempdir)
-        paths = _document_paths(shadow, proposal)
-        paths["product"].parent.mkdir(parents=True, exist_ok=True)
-        paths["system"].parent.mkdir(parents=True, exist_ok=True)
-        paths["adr_dir"].mkdir(parents=True, exist_ok=True)
-        paths["changes_dir"].mkdir(parents=True, exist_ok=True)
-        errors = validate_project_config(proposal, shadow)
+        try:
+            paths = _document_paths(shadow, config)
+        except (KeyError, TypeError, ValueError):
+            paths = None
+        if paths is not None:
+            paths["product"].parent.mkdir(parents=True, exist_ok=True)
+            paths["system"].parent.mkdir(parents=True, exist_ok=True)
+            paths["adr_dir"].mkdir(parents=True, exist_ok=True)
+            paths["changes_dir"].mkdir(parents=True, exist_ok=True)
+        errors = validate_project_config(config, shadow)
+    return errors
+
+
+def _validate_generated_proposal(proposal):
+    errors = _validate_adapter_in_shadow(proposal)
     if errors:
         raise ValueError("invalid generated project adapter: " + "; ".join(errors))
 
@@ -262,7 +261,7 @@ def _preflight(root, proposal):
             config = load_yaml(config_path)
         except (OSError, ValueError) as error:
             raise ValueError(f"invalid existing project adapter: {error}") from error
-        errors = validate_project_config(config, root)
+        errors = _validate_adapter_in_shadow(config)
         if errors:
             raise ValueError("invalid existing project adapter: " + "; ".join(errors))
     else:
@@ -297,15 +296,26 @@ def _preflight(root, proposal):
     return config, paths, required_directories
 
 
-def _rollback_initialization(created_files, created_directories, gitignore, original_gitignore):
-    if original_gitignore is None:
-        if gitignore.exists() and gitignore.is_file():
-            gitignore.unlink()
-    else:
-        gitignore.write_bytes(original_gitignore)
-    for path in reversed(created_files):
-        if path.exists() and path.is_file():
-            path.unlink()
+def _stage_atomic_write(destination, content):
+    descriptor, temp_name = tempfile.mkstemp(
+        dir=destination.parent,
+        prefix=f".{destination.name}.ink-harness-",
+    )
+    staged = Path(temp_name)
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if destination.is_file():
+            staged.chmod(destination.stat().st_mode)
+        return staged
+    except Exception:
+        staged.unlink(missing_ok=True)
+        raise
+
+
+def _remove_created_directories(created_directories):
     for path in sorted(created_directories, key=lambda value: len(value.parts), reverse=True):
         if path.exists() and path.is_dir():
             try:
@@ -320,13 +330,50 @@ def initialize_project(project_root, confirmed=False):
         raise ConfirmationRequired("Tech Lead confirmation is required before initialization")
 
     proposal = build_config_proposal(root)
-    _, paths, required_directories = _preflight(root, proposal)
+    config, paths, required_directories = _preflight(root, proposal)
     created = []
-    created_files = []
     created_directories = []
     config_path = root / ".spec-harness/project.yaml"
     gitignore = root / ".gitignore"
-    original_gitignore = gitignore.read_bytes() if gitignore.is_file() else None
+    writes = []
+    if not paths["product"].exists():
+        writes.append(
+            (
+                paths["product"],
+                (TEMPLATE_DIR / "product.md").read_bytes(),
+                "docs",
+            )
+        )
+    if not paths["system"].exists():
+        writes.append(
+            (
+                paths["system"],
+                (TEMPLATE_DIR / "system.md").read_bytes(),
+                "docs",
+            )
+        )
+    if not config_path.exists():
+        writes.append(
+            (
+                config_path,
+                yaml.safe_dump(
+                    config,
+                    sort_keys=False,
+                    allow_unicode=True,
+                ).encode("utf-8"),
+                "config",
+            )
+        )
+    gitignore_content = _gitignore_content(root)
+    if gitignore_content is not None:
+        writes.append((gitignore, gitignore_content, None))
+
+    originals = {
+        destination: destination.read_bytes() if destination.is_file() else None
+        for destination, _, _ in writes
+    }
+    staged_writes = []
+    committed = []
     try:
         for directory in sorted(
             required_directories, key=lambda value: (len(value.parts), str(value))
@@ -335,31 +382,27 @@ def initialize_project(project_root, confirmed=False):
                 directory.mkdir()
                 created_directories.append(directory)
 
-        before = paths["product"].exists()
-        _copy_if_missing("product.md", paths["product"], created, root)
-        if not before:
-            created_files.append(paths["product"])
-        before = paths["system"].exists()
-        _copy_if_missing("system.md", paths["system"], created, root)
-        if not before:
-            created_files.append(paths["system"])
-
-        if not config_path.exists():
-            config_path.write_text(
-                yaml.safe_dump(proposal, sort_keys=False, allow_unicode=True),
-                encoding="utf-8",
+        for destination, content, category in writes:
+            staged_writes.append(
+                (destination, _stage_atomic_write(destination, content), category)
             )
-            created_files.append(config_path)
-            created.append(str(config_path.relative_to(root)))
 
-        _ensure_gitignore(root)
+        for destination, staged, category in staged_writes:
+            staged.replace(destination)
+            committed.append(destination)
+            if category in {"docs", "config"}:
+                created.append(str(destination.relative_to(root)))
     except Exception:
-        _rollback_initialization(
-            created_files,
-            created_directories,
-            gitignore,
-            original_gitignore,
-        )
+        for _, staged, _ in staged_writes:
+            staged.unlink(missing_ok=True)
+        for destination in reversed(committed):
+            original = originals[destination]
+            if original is None:
+                destination.unlink(missing_ok=True)
+            else:
+                restored = _stage_atomic_write(destination, original)
+                restored.replace(destination)
+        _remove_created_directories(created_directories)
         raise
     return created
 

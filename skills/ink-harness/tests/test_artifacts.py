@@ -235,6 +235,19 @@ class ArtifactValidationTests(unittest.TestCase):
             self.plan_module.validate_plan(plan, design),
         )
 
+    def test_plan_links_exact_design_change_id(self):
+        design = self.root / "implement-design.md"
+        plan = self.root / "implement-plan.md"
+        design.write_text(design_text(), encoding="utf-8")
+        plan.write_text(
+            plan_text().replace("change_id: sample-change", "change_id: other-change"),
+            encoding="utf-8",
+        )
+        self.assertIn(
+            "change_id: expected sample-change, got other-change",
+            self.plan_module.validate_plan(plan, design),
+        )
+
     def test_plan_requires_positive_revision(self):
         design = self.root / "implement-design.md"
         plan = self.root / "implement-plan.md"
@@ -408,6 +421,32 @@ Not started.
             self.plan_module.validate_plan(plan, design),
         )
 
+    def test_plan_rejects_malformed_list_items(self):
+        design = self.root / "implement-design.md"
+        plan = self.root / "implement-plan.md"
+        design.write_text(design_text(), encoding="utf-8")
+        plan.write_text(
+            plan_text().replace("files: [src/sample.ts]", "files: [{path: src/sample.ts}]"),
+            encoding="utf-8",
+        )
+        self.assertIn(
+            "Batch B-01: files items must be non-empty strings",
+            self.plan_module.validate_plan(plan, design),
+        )
+
+    def test_plan_rejects_malformed_parallel_group(self):
+        design = self.root / "implement-design.md"
+        plan = self.root / "implement-plan.md"
+        design.write_text(design_text(), encoding="utf-8")
+        plan.write_text(
+            plan_text().replace("parallel_group: null", "parallel_group: [G-01]"),
+            encoding="utf-8",
+        )
+        self.assertIn(
+            "Batch B-01: parallel_group must be a non-empty string or null",
+            self.plan_module.validate_plan(plan, design),
+        )
+
     def test_merged_plan_requires_merge_evidence(self):
         self.assertIsNotNone(self.plan_module, "validate_plan.py must exist")
         design = self.root / "implement-design.md"
@@ -436,6 +475,17 @@ Not started.
             "B-01/B-02: shared files src/a.ts",
         )
 
+    def test_parallel_batches_reject_file_path_aliases(self):
+        self.assert_parallel_rejected(
+            {"id": "B-01", "files": ["src/a.ts"], "order_independent": True},
+            {
+                "id": "B-02",
+                "files": ["src/../src/a.ts"],
+                "order_independent": True,
+            },
+            "B-01/B-02: shared files src/a.ts",
+        )
+
     def test_parallel_batches_reject_same_public_interface(self):
         self.assert_parallel_rejected(
             {"id": "B-01", "interfaces": ["Chat.send"]},
@@ -454,6 +504,13 @@ Not started.
         self.assert_parallel_rejected(
             {"id": "B-01", "order_independent": False},
             {"id": "B-02", "order_independent": True},
+            "B-01/B-02: merge order changes behavior",
+        )
+
+    def test_parallel_batches_require_order_independent_proof(self):
+        self.assert_parallel_rejected(
+            {"id": "B-01", "files": ["src/a.ts"]},
+            {"id": "B-02", "files": ["src/b.ts"], "order_independent": True},
             "B-01/B-02: merge order changes behavior",
         )
 

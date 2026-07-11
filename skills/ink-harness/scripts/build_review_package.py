@@ -49,8 +49,20 @@ def _project_file(root, path, label):
     return resolved
 
 
+def _require_head_blob(root, path, label):
+    relative = path.relative_to(root).as_posix()
+    result = subprocess.run(
+        ["git", "-C", str(root), "show", f"HEAD:{relative}"],
+        check=False,
+        capture_output=True,
+    )
+    if result.returncode != 0 or result.stdout != path.read_bytes():
+        raise ReviewPackageError(f"{label} must match repository HEAD")
+
+
 def _artifact_state(root, design_path, plan_path, gate):
     design_file = _project_file(root, design_path, "design artifact")
+    _require_head_blob(root, design_file, "design artifact")
     try:
         design, _, _ = parse_markdown_artifact(design_file)
     except (OSError, ValueError) as error:
@@ -71,6 +83,7 @@ def _artifact_state(root, design_path, plan_path, gate):
         if not plan_path:
             raise ReviewPackageError("plan artifact path is required")
         plan_file = _project_file(root, plan_path, "plan artifact")
+        _require_head_blob(root, plan_file, "plan artifact")
         try:
             plan, _, _ = parse_markdown_artifact(plan_file)
         except (OSError, ValueError) as error:
@@ -178,6 +191,12 @@ def build_review_package(
         raise ReviewPackageError("project root must be a Git repository with a commit")
     if current_commit != head.stdout.strip():
         raise ReviewPackageError("current_commit must equal repository HEAD")
+    canonical_config = (root / ".spec-harness/project.yaml").resolve()
+    if Path(project_config).resolve() != canonical_config:
+        raise ReviewPackageError("project_config must be .spec-harness/project.yaml")
+    if not canonical_config.is_file():
+        raise ReviewPackageError("project configuration path does not exist")
+    _require_head_blob(root, canonical_config, "project configuration")
     change_id, current_revisions, artifact_paths, artifact_hashes = _artifact_state(
         root, design_path, plan_path, gate
     )
@@ -197,6 +216,14 @@ def build_review_package(
         raise ReviewPackageError(f"project configuration: {error}") from error
     if config_errors:
         raise ReviewPackageError(f"project configuration: {config_errors[0]}")
+    change_root = (root / config["documents"]["changes_dir"] / change_id).resolve()
+    expected_design = (change_root / config["change_packet"]["design_file"]).resolve()
+    if Path(artifact_paths["design"]).resolve() != expected_design:
+        raise ReviewPackageError("design artifact must use the configured Change Packet path")
+    if gate in {"batch", "integration"}:
+        expected_plan = (change_root / config["change_packet"]["plan_file"]).resolve()
+        if Path(artifact_paths["plan"]).resolve() != expected_plan:
+            raise ReviewPackageError("plan artifact must use the configured Change Packet path")
     required_checks = list(config["pre_merge"]["required"])
     role_owners = {
         "design": config["review"]["design_gate"]["owner"],
@@ -244,8 +271,8 @@ def build_review_package(
                 )
             if not record.get("path"):
                 raise ReviewPackageError(f"evidence {name} path is required")
-            if not Path(record["path"]).is_file():
-                raise ReviewPackageError(f"evidence {name} path does not exist")
+            evidence_path = _project_file(root, record["path"], f"evidence {name}")
+            record["path"] = str(evidence_path)
             if record.get("exit_status") != 0:
                 raise ReviewPackageError(f"evidence {name} exit_status must be 0")
             for field in ("timestamp", "command", "scope"):
@@ -314,8 +341,39 @@ def build_review_package(
         "blocking_findings": blocking_findings,
         "project_high_risk": sorted(set(project_high_risk)),
         "project_config": str(Path(project_config).resolve()),
-        "status": "ready_for_review",
+        "project_config_sha256": hashlib.sha256(canonical_config.read_bytes()).hexdigest(),
+        "status": "gate_passed",
     }
+
+
+def validate_review_package(package, project_root):
+    if not isinstance(package, dict):
+        raise ReviewPackageError("review package must be a mapping")
+    try:
+        artifact_paths = package["artifact_paths"]
+        approvals = {
+            name: approval["path"] for name, approval in package["approvals"].items()
+        }
+        rebuilt = build_review_package(
+            gate=package["gate"],
+            current_commit=package["current_commit"],
+            implementer=package["implementer"],
+            reviewer=package["reviewer"],
+            evidence=deepcopy(package["evidence"]),
+            risks=list(package["risks"]),
+            approvals=approvals,
+            project_root=project_root,
+            project_config=package["project_config"],
+            blocking_findings=list(package["blocking_findings"]),
+            design_path=artifact_paths["design"],
+            plan_path=artifact_paths.get("plan"),
+            artifact_revisions=deepcopy(package["artifact_revisions"]),
+        )
+    except (KeyError, TypeError, AttributeError, ReviewPackageError) as error:
+        raise ReviewPackageError("review package does not match current project state") from error
+    if package != rebuilt:
+        raise ReviewPackageError("review package does not match current project state")
+    return rebuilt
 
 
 def main():

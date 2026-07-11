@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import itertools
+import posixpath
 import re
 import sys
 from pathlib import Path
@@ -117,6 +118,10 @@ def validate_plan(plan_path, design_path):
     actual_revision = plan_metadata.get("design_revision")
     if actual_revision != expected_revision:
         errors.append(f"design_revision: expected {expected_revision}, got {actual_revision}")
+    expected_change_id = design_metadata.get("change_id")
+    actual_change_id = plan_metadata.get("change_id")
+    if actual_change_id != expected_change_id:
+        errors.append(f"change_id: expected {expected_change_id}, got {actual_change_id}")
     if design_metadata.get("status") != "frozen":
         errors.append("design: implementation requires frozen status")
 
@@ -151,7 +156,7 @@ def validate_plan(plan_path, design_path):
             metadata = {}
         if metadata.get("id") != batch_id:
             errors.append(f"Batch {batch_id}: batch-metadata id must match heading")
-        metadata.setdefault("id", batch_id)
+        metadata["id"] = batch_id
         for list_field in (
             "depends_on",
             "files",
@@ -165,6 +170,26 @@ def validate_plan(plan_path, design_path):
             if not isinstance(metadata.get(list_field), list):
                 errors.append(f"Batch {batch_id}: {list_field} must be a list")
                 metadata[list_field] = []
+            elif not all(
+                isinstance(item, str) and bool(item.strip())
+                for item in metadata[list_field]
+            ):
+                errors.append(
+                    f"Batch {batch_id}: {list_field} items must be non-empty strings"
+                )
+                metadata[list_field] = [
+                    item
+                    for item in metadata[list_field]
+                    if isinstance(item, str) and item.strip()
+                ]
+        parallel_group = metadata.get("parallel_group")
+        if parallel_group is not None and not (
+            isinstance(parallel_group, str) and parallel_group.strip()
+        ):
+            errors.append(
+                f"Batch {batch_id}: parallel_group must be a non-empty string or null"
+            )
+            metadata["parallel_group"] = None
         if metadata.get("order_independent") is not True:
             metadata["order_independent"] = False
         execution = metadata.get("execution")
@@ -239,7 +264,17 @@ def batches_are_parallel_safe(batches):
     errors = []
     for first, second in itertools.combinations(batches, 2):
         pair = f"{first.get('id', '?')}/{second.get('id', '?')}"
-        shared_files = sorted(set(first.get("files", [])) & set(second.get("files", [])))
+        first_files = {
+            posixpath.normpath(path)
+            for path in first.get("files", [])
+            if isinstance(path, str)
+        }
+        second_files = {
+            posixpath.normpath(path)
+            for path in second.get("files", [])
+            if isinstance(path, str)
+        }
+        shared_files = sorted(first_files & second_files)
         if shared_files:
             errors.append(f"{pair}: shared files {', '.join(shared_files)}")
         shared_interfaces = sorted(
@@ -264,7 +299,9 @@ def batches_are_parallel_safe(batches):
         )
         if shared_criteria:
             errors.append(f"{pair}: shared acceptance criteria {', '.join(shared_criteria)}")
-        if not first.get("order_independent", True) or not second.get("order_independent", True):
+        if not first.get("order_independent", False) or not second.get(
+            "order_independent", False
+        ):
             errors.append(f"{pair}: merge order changes behavior")
     return not errors, errors
 

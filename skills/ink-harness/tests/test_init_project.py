@@ -2,6 +2,7 @@ import importlib.util
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 
 SKILL_ROOT = Path(__file__).resolve().parents[1]
@@ -139,6 +140,45 @@ class ProjectInitializationTests(unittest.TestCase):
         before = snapshot(self.root)
         with self.assertRaisesRegex(ValueError, "invalid existing project adapter"):
             self.module.initialize_project(self.root, confirmed=True)
+        self.assertEqual(before, snapshot(self.root))
+
+    def test_existing_valid_adapter_repairs_missing_document_parents(self):
+        config = self.root / ".spec-harness/project.yaml"
+        config.parent.mkdir(parents=True)
+        proposal = self.module.build_config_proposal(self.root)
+        original = self.module.yaml.safe_dump(
+            proposal,
+            sort_keys=False,
+            allow_unicode=True,
+        )
+        config.write_text(original, encoding="utf-8")
+
+        self.module.initialize_project(self.root, confirmed=True)
+
+        self.assertEqual(original, config.read_text(encoding="utf-8"))
+        self.assertTrue((self.root / "docs/product/PRODUCT.md").is_file())
+        self.assertTrue((self.root / "docs/system/SYSTEM.md").is_file())
+        self.assertTrue((self.root / "docs/system/adr").is_dir())
+        self.assertTrue((self.root / "docs/changes").is_dir())
+
+    def test_mid_commit_failure_rolls_back_without_partial_files(self):
+        gitignore = self.root / ".gitignore"
+        gitignore.write_text("node_modules/", encoding="utf-8")
+        before = snapshot(self.root)
+        real_replace = Path.replace
+        replacements = 0
+
+        def fail_during_commit(source, target):
+            nonlocal replacements
+            replacements += 1
+            if replacements == 2:
+                raise OSError("simulated atomic replace failure")
+            return real_replace(source, target)
+
+        with mock.patch.object(Path, "replace", autospec=True, side_effect=fail_during_commit):
+            with self.assertRaisesRegex(OSError, "simulated atomic replace failure"):
+                self.module.initialize_project(self.root, confirmed=True)
+
         self.assertEqual(before, snapshot(self.root))
 
 

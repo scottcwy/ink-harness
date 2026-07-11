@@ -25,7 +25,7 @@ Each evidence record includes:
 - scope covered
 - exit status equal to zero
 
-The evidence path must exist when the review package is built. Evidence recorded for another commit, a missing file, a nonzero exit status, or a caller-invented check list blocks the gate.
+The evidence path must exist inside the project when the review package is built. Evidence recorded for another commit, a missing or changed file, a nonzero exit status, or a caller-invented check list blocks the gate. Configuration and reviewed Change Packet artifacts must match the current HEAD blob.
 
 ## Pre-Merge Gate
 

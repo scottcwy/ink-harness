@@ -78,7 +78,7 @@ On resume:
 2. Read Design and Plan revisions.
 3. Read Git branches, commits, and pull-request state when available.
 4. Read the progress ledger.
-5. Treat ledger entries backed by commits as complete.
+5. Treat ledger entries as complete only when their commits are ancestors of current HEAD and their evidence hashes still match.
 6. Resume at the first incomplete or contradicted state.
 
 Conversation summaries and agent memory are hints, not durable state.

@@ -52,7 +52,7 @@ class ReviewPackageTests(unittest.TestCase):
         subprocess.run(["git", "-C", str(self.root), "config", "user.name", "Test"], check=True)
         marker = self.root / "marker.txt"
         marker.write_text("review head\n", encoding="utf-8")
-        subprocess.run(["git", "-C", str(self.root), "add", "marker.txt"], check=True)
+        subprocess.run(["git", "-C", str(self.root), "add", "."], check=True)
         subprocess.run(["git", "-C", str(self.root), "commit", "-m", "review head"], check=True, capture_output=True)
         self.current_commit = subprocess.run(
             ["git", "-C", str(self.root), "rev-parse", "HEAD"],
@@ -182,7 +182,7 @@ class ReviewPackageTests(unittest.TestCase):
             risks=["payment"],
             approvals={"product": self.approval("product")},
         )
-        self.assertEqual("ready_for_review", package["status"])
+        self.assertEqual("gate_passed", package["status"])
 
     def test_package_rejects_missing_forbidden_pattern_scan(self):
         incomplete = self.evidence()
@@ -239,6 +239,21 @@ class ReviewPackageTests(unittest.TestCase):
         config["pre_merge"]["required"] = ["tests", "safety_scan"]
         config["merge"]["require_human_approval"].append("model_policy")
         self.write_config(config)
+        subprocess.run(
+            ["git", "-C", str(self.root), "add", ".spec-harness/project.yaml"],
+            check=True,
+        )
+        subprocess.run(
+            ["git", "-C", str(self.root), "commit", "-m", "add project risk"],
+            check=True,
+            capture_output=True,
+        )
+        self.current_commit = subprocess.run(
+            ["git", "-C", str(self.root), "rev-parse", "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
         with self.assertRaisesRegex(
             self.module.ReviewPackageError,
             "model_policy risk requires human approval",
@@ -274,6 +289,40 @@ class ReviewPackageTests(unittest.TestCase):
         package = self.build()
         digest = package["evidence"]["tests"]["sha256"]
         self.assertRegex(digest, r"^[0-9a-f]{64}$")
+
+    def test_rejects_noncanonical_project_config(self):
+        alternate = self.root / "alternate-project.yaml"
+        config = valid_config()
+        config["pre_merge"]["required"] = ["tests", "safety_scan"]
+        alternate.write_text(yaml.safe_dump(config), encoding="utf-8")
+        with self.assertRaisesRegex(
+            self.module.ReviewPackageError,
+            "project_config must be .spec-harness/project.yaml",
+        ):
+            self.build(project_config=str(alternate))
+
+    def test_rejects_dirty_plan_artifact(self):
+        self.plan_path.write_text(
+            self.plan_path.read_text(encoding="utf-8") + "\nUncommitted change.\n",
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(
+            self.module.ReviewPackageError,
+            "plan artifact must match repository HEAD",
+        ):
+            self.build()
+
+    def test_rejects_evidence_outside_project_root(self):
+        outside = Path(self.tempdir.name).parent / "outside-ink-evidence.txt"
+        outside.write_text("passed\n", encoding="utf-8")
+        self.addCleanup(lambda: outside.unlink(missing_ok=True))
+        evidence = self.evidence()
+        evidence["tests"]["path"] = str(outside)
+        with self.assertRaisesRegex(
+            self.module.ReviewPackageError,
+            "evidence tests path must be inside project root",
+        ):
+            self.build(evidence=evidence)
 
     def test_artifact_revisions_are_read_from_current_files(self):
         package = self.build()

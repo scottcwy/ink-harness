@@ -35,6 +35,8 @@ Forbidden source and build patterns are blocking checks. Inspect configuration b
 
 Never place secrets in configuration, prompts, evidence, progress ledgers, fixtures, or review packages. Reject secret-shaped configuration keys.
 
+In version 1, `.spec-harness/local.yaml` may override only `worktrees.directory`, the adapter's machine-specific path. Commands, document paths, review owners, gates, merge policy, risk policy, and safety policy remain committed project state; allowing local command overrides would make required checks bypassable.
+
 ## Code Necessity Gate
 
 Do not infer unnecessary code from green tests alone.

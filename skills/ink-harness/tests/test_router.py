@@ -13,6 +13,7 @@ from test_config import valid_config
 
 SKILL_ROOT = Path(__file__).resolve().parents[1]
 MODULE_PATH = SKILL_ROOT / "scripts" / "route_phase.py"
+BUILDER_PATH = SKILL_ROOT / "scripts" / "build_review_package.py"
 
 
 def load_router():
@@ -25,9 +26,18 @@ def load_router():
     return module
 
 
+def load_builder():
+    spec = importlib.util.spec_from_file_location("ink_harness_review_for_router", BUILDER_PATH)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
 class PhaseRouterTests(unittest.TestCase):
     def setUp(self):
         self.module = load_router()
+        self.builder = load_builder()
         self.tempdir = tempfile.TemporaryDirectory()
         self.root = Path(self.tempdir.name)
 
@@ -51,7 +61,7 @@ class PhaseRouterTests(unittest.TestCase):
         subprocess.run(["git", "-C", str(self.root), "config", "user.name", "Test"], check=True)
         marker = self.root / "marker.txt"
         marker.write_text("complete\n", encoding="utf-8")
-        subprocess.run(["git", "-C", str(self.root), "add", "marker.txt"], check=True)
+        subprocess.run(["git", "-C", str(self.root), "add", "."], check=True)
         subprocess.run(["git", "-C", str(self.root), "commit", "-m", "complete batch"], check=True, capture_output=True)
         return subprocess.run(
             ["git", "-C", str(self.root), "rev-parse", "HEAD"],
@@ -60,13 +70,67 @@ class PhaseRouterTests(unittest.TestCase):
             text=True,
         ).stdout.strip()
 
+    def design_gate_evidence(self, commit, revision):
+        change = self.root / "docs/changes/sample-change"
+        approval = self.root / "reviews/product-approval.yaml"
+        approval.parent.mkdir(parents=True, exist_ok=True)
+        approval.write_text(
+            yaml.safe_dump(
+                {
+                    "decision": "approved",
+                    "actor": "product-owner",
+                    "role": "product-approver",
+                    "approved_at": "2026-07-11T12:05:00Z",
+                    "change_id": "sample-change",
+                    "artifact_revisions": {"design": revision},
+                    "risks": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+        package = self.builder.build_review_package(
+            gate="design",
+            current_commit=commit,
+            implementer=None,
+            reviewer="spec-review-agent",
+            evidence={},
+            risks=[],
+            approvals={"product": str(approval)},
+            project_root=str(self.root),
+            project_config=str(self.root / ".spec-harness/project.yaml"),
+            blocking_findings=[],
+            design_path=str(change / "implement-design.md"),
+            plan_path=None,
+            artifact_revisions=None,
+        )
+        evidence = self.root / "reviews/design-gate.json"
+        evidence.write_text(json.dumps(package) + "\n", encoding="utf-8")
+        return evidence
+
+    def approve_existing_design(self, revision=1):
+        commit = self.commit()
+        evidence = self.design_gate_evidence(commit, revision)
+        self.module.record_transition(
+            self.root,
+            "sample-change",
+            {
+                "current_state": "DESIGN_DRAFT",
+                "target_state": "DESIGN_FROZEN",
+                "task_type": "design",
+            },
+            actor="spec-review-agent",
+            artifact_revision=revision,
+            evidence_paths=[str(evidence)],
+        )
+        return commit
+
     def test_router_selects_init_for_unconfigured_project(self):
         self.assertIsNotNone(self.module, "route_phase.py must exist")
         result = self.module.route_phase(self.root, "sample-change")
         self.assertEqual("init", result["task_type"])
         self.assertEqual("UNINITIALIZED", result["current_state"])
 
-    def test_router_selects_plan_for_frozen_design_without_plan(self):
+    def test_router_requires_recorded_design_gate_for_frozen_design(self):
         self.assertIsNotNone(self.module, "route_phase.py must exist")
         self.configure()
         change = self.root / "docs/changes/sample-change"
@@ -76,8 +140,9 @@ class PhaseRouterTests(unittest.TestCase):
             encoding="utf-8",
         )
         result = self.module.route_phase(self.root, "sample-change")
-        self.assertEqual("plan", result["task_type"])
-        self.assertEqual("DESIGN_FROZEN", result["current_state"])
+        self.assertEqual("review", result["task_type"])
+        self.assertEqual("DESIGN_DRAFT", result["current_state"])
+        self.assertEqual("DESIGN_FROZEN", result["target_state"])
 
     def test_router_selects_resume_from_progress_ledger(self):
         self.assertIsNotNone(self.module, "route_phase.py must exist")
@@ -92,13 +157,10 @@ class PhaseRouterTests(unittest.TestCase):
             plan_text(design_revision=1).replace("status: planned", "status: in_progress"),
             encoding="utf-8",
         )
-        commit = self.commit()
+        commit = self.approve_existing_design(revision=1)
         run = self.root / ".spec-harness/runs/sample-change"
-        run.mkdir(parents=True)
-        (run / "progress.md").write_text(
-            f"Batch B-01: complete (commit {commit}, review clean)\n",
-            encoding="utf-8",
-        )
+        with (run / "progress.md").open("a", encoding="utf-8") as handle:
+            handle.write(f"Batch B-01: complete (commit {commit}, review clean)\n")
         result = self.module.route_phase(self.root, "sample-change")
         self.assertEqual("resume", result["task_type"])
         self.assertEqual(["B-01"], result["completed_batches"])
@@ -119,12 +181,10 @@ class PhaseRouterTests(unittest.TestCase):
             ),
             encoding="utf-8",
         )
+        self.approve_existing_design(revision=1)
         run = self.root / ".spec-harness/runs/sample-change"
-        run.mkdir(parents=True)
-        (run / "progress.md").write_text(
-            "Batch B-01: complete (commit abc1234, review clean)\n",
-            encoding="utf-8",
-        )
+        with (run / "progress.md").open("a", encoding="utf-8") as handle:
+            handle.write("Batch B-01: complete (commit abc1234, review clean)\n")
         result = self.module.route_phase(self.root, "sample-change")
         self.assertEqual("audit", result["task_type"])
         self.assertEqual("MERGED", result["current_state"])
@@ -139,13 +199,53 @@ class PhaseRouterTests(unittest.TestCase):
             plan_text(design_revision=1).replace("status: planned", "status: in_progress"),
             encoding="utf-8",
         )
-        self.commit()
+        self.approve_existing_design(revision=1)
         run = self.root / ".spec-harness/runs/sample-change"
-        run.mkdir(parents=True)
-        (run / "progress.md").write_text(
-            "Batch B-01: complete (commit deadbeef, review clean)\n",
+        with (run / "progress.md").open("a", encoding="utf-8") as handle:
+            handle.write("Batch B-01: complete (commit deadbeef, review clean)\n")
+        result = self.module.route_phase(self.root, "sample-change")
+        self.assertEqual("execute", result["task_type"])
+        self.assertEqual([], result.get("completed_batches", []))
+
+    def test_unmerged_ledger_commit_does_not_resume(self):
+        self.configure()
+        change = self.root / "docs/changes/sample-change"
+        change.mkdir(parents=True)
+        (change / "implement-design.md").write_text(design_text(revision=1), encoding="utf-8")
+        (change / "implement-plan.md").write_text(
+            plan_text(design_revision=1).replace("status: planned", "status: in_progress"),
             encoding="utf-8",
         )
+        self.approve_existing_design(revision=1)
+        subprocess.run(
+            ["git", "-C", str(self.root), "switch", "-c", "abandoned"],
+            check=True,
+            capture_output=True,
+        )
+        branch_file = self.root / "branch-only.txt"
+        branch_file.write_text("unmerged\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(self.root), "add", "branch-only.txt"], check=True)
+        subprocess.run(
+            ["git", "-C", str(self.root), "commit", "-m", "unmerged batch"],
+            check=True,
+            capture_output=True,
+        )
+        abandoned_commit = subprocess.run(
+            ["git", "-C", str(self.root), "rev-parse", "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        subprocess.run(
+            ["git", "-C", str(self.root), "switch", "main"],
+            check=True,
+            capture_output=True,
+        )
+        run = self.root / ".spec-harness/runs/sample-change"
+        with (run / "progress.md").open("a", encoding="utf-8") as handle:
+            handle.write(
+                f"Batch B-01: complete (commit {abandoned_commit}, review clean)\n"
+            )
         result = self.module.route_phase(self.root, "sample-change")
         self.assertEqual("execute", result["task_type"])
         self.assertEqual([], result.get("completed_batches", []))
@@ -161,6 +261,7 @@ class PhaseRouterTests(unittest.TestCase):
             "status: blocked\nblocked_state: BATCH_BLOCKED",
         )
         (change / "implement-plan.md").write_text(blocked_plan, encoding="utf-8")
+        self.approve_existing_design(revision=1)
         result = self.module.route_phase(self.root, "sample-change")
         self.assertEqual("review", result["task_type"])
         self.assertEqual("BATCH_BLOCKED", result["current_state"])
@@ -168,31 +269,13 @@ class PhaseRouterTests(unittest.TestCase):
 
     def test_record_transition_appends_durable_ledger(self):
         self.assertIsNotNone(self.module, "route_phase.py must exist")
-        self.configure()
-        change = self.root / "docs/changes/sample-change"
-        change.mkdir(parents=True)
-        (change / "implement-design.md").write_text(design_text(revision=2), encoding="utf-8")
-        commit = self.commit()
-        evidence = self.root / "reviews/design.json"
-        evidence.parent.mkdir(parents=True)
-        evidence.write_text(
-            json.dumps(
-                {
-                    "gate": "design",
-                    "status": "ready_for_review",
-                    "change_id": "sample-change",
-                    "current_commit": commit,
-                    "artifact_revisions": {"design": 2},
-                }
-            )
-            + "\n",
-            encoding="utf-8",
-        )
-        result = {
-            "current_state": "DESIGN_DRAFT",
-            "target_state": "DESIGN_FROZEN",
-            "task_type": "design",
-        }
+        result, evidence = self.prepared_transition()
+        commit = subprocess.run(
+            ["git", "-C", str(self.root), "rev-parse", "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
         path = self.module.record_transition(
             self.root,
             "sample-change",
@@ -219,6 +302,7 @@ class PhaseRouterTests(unittest.TestCase):
             plan_text(design_revision=1),
             encoding="utf-8",
         )
+        self.approve_existing_design(revision=1)
         result = self.module.route_phase(self.root, "sample-change")
         self.assertEqual("PLAN_READY", result["current_state"])
         self.assertEqual("BATCHES_RUNNING", result["target_state"])
@@ -233,21 +317,7 @@ class PhaseRouterTests(unittest.TestCase):
         change.mkdir(parents=True)
         (change / "implement-design.md").write_text(design_text(revision=2), encoding="utf-8")
         commit = self.commit()
-        evidence = self.root / "reviews/evidence.json"
-        evidence.parent.mkdir(parents=True)
-        evidence.write_text(
-            json.dumps(
-                {
-                    "gate": "design",
-                    "status": "ready_for_review",
-                    "change_id": "sample-change",
-                    "current_commit": commit,
-                    "artifact_revisions": {"design": 2},
-                }
-            )
-            + "\n",
-            encoding="utf-8",
-        )
+        evidence = self.design_gate_evidence(commit, revision=2)
         result = {
             "current_state": "DESIGN_DRAFT",
             "target_state": "DESIGN_FROZEN",
@@ -402,6 +472,56 @@ class PhaseRouterTests(unittest.TestCase):
                 artifact_revision=2,
                 evidence_paths=[str(evidence)],
             )
+
+    def test_record_transition_rejects_incomplete_gate_package(self):
+        result, evidence = self.prepared_transition()
+        record = json.loads(evidence.read_text(encoding="utf-8"))
+        del record["artifact_hashes"]
+        evidence.write_text(json.dumps(record), encoding="utf-8")
+        with self.assertRaisesRegex(
+            self.module.RoutePhaseError,
+            "design gate evidence does not match current transition",
+        ):
+            self.module.record_transition(
+                self.root,
+                "sample-change",
+                result,
+                actor="spec-review-agent",
+                artifact_revision=2,
+                evidence_paths=[str(evidence)],
+            )
+
+    def test_record_transition_rejects_wrong_artifact_hash(self):
+        result, evidence = self.prepared_transition()
+        record = json.loads(evidence.read_text(encoding="utf-8"))
+        record["artifact_hashes"]["design"] = "0" * 64
+        evidence.write_text(json.dumps(record), encoding="utf-8")
+        with self.assertRaisesRegex(
+            self.module.RoutePhaseError,
+            "design gate evidence does not match current transition",
+        ):
+            self.module.record_transition(
+                self.root,
+                "sample-change",
+                result,
+                actor="spec-review-agent",
+                artifact_revision=2,
+                evidence_paths=[str(evidence)],
+            )
+
+    def test_router_plans_after_recorded_design_gate(self):
+        result, evidence = self.prepared_transition()
+        self.module.record_transition(
+            self.root,
+            "sample-change",
+            result,
+            actor="spec-review-agent",
+            artifact_revision=2,
+            evidence_paths=[str(evidence)],
+        )
+        routed = self.module.route_phase(self.root, "sample-change")
+        self.assertEqual("plan", routed["task_type"])
+        self.assertEqual("DESIGN_FROZEN", routed["current_state"])
 
     def test_cli_records_explicit_completed_transition(self):
         result, evidence = self.prepared_transition()

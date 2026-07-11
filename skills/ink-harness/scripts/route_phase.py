@@ -13,6 +13,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from common import deep_merge, load_yaml, parse_markdown_artifact
+from build_review_package import ReviewPackageError, validate_review_package
 from validate_config import validate_project_config
 from validate_design import validate_design
 from validate_plan import validate_plan
@@ -69,7 +70,7 @@ def _head_commit(root):
     return result.stdout.strip()
 
 
-def _last_transition_state(path):
+def _last_transition_state(root, path):
     if not path.is_file():
         return None
     last_state = None
@@ -80,7 +81,29 @@ def _last_transition_state(path):
             record = json.loads(line.removeprefix("transition "))
         except json.JSONDecodeError:
             continue
-        if isinstance(record, dict) and isinstance(record.get("target_state"), str):
+        if not isinstance(record, dict) or not isinstance(record.get("target_state"), str):
+            continue
+        evidence = record.get("evidence")
+        if not _commit_exists(root, record.get("commit")) or not isinstance(evidence, list):
+            continue
+        valid_evidence = True
+        for item in evidence:
+            if not isinstance(item, dict):
+                valid_evidence = False
+                break
+            evidence_path = (root / str(item.get("path", ""))).resolve()
+            try:
+                evidence_path.relative_to(root)
+            except ValueError:
+                valid_evidence = False
+                break
+            if (
+                not evidence_path.is_file()
+                or hashlib.sha256(evidence_path.read_bytes()).hexdigest() != item.get("sha256")
+            ):
+                valid_evidence = False
+                break
+        if valid_evidence:
             last_state = record["target_state"]
     return last_state
 
@@ -114,7 +137,7 @@ def _gate_owner(root, target_state):
 def _materialized_artifacts(root, change_id, target_state):
     if target_state == "PROJECT_READY":
         _effective_config(root)
-        return {}
+        return {}, {}
     config = _effective_config(root)
     documents = config["documents"]
     packet = config["change_packet"]
@@ -133,8 +156,9 @@ def _materialized_artifacts(root, change_id, target_state):
     ):
         raise RoutePhaseError(f"target state {target_state} is not materialized")
     revisions = {"design": design.get("revision")}
+    hashes = {"design": hashlib.sha256(design_path.read_bytes()).hexdigest()}
     if target_state in {"DESIGN_DRAFT", "DESIGN_FROZEN"}:
-        return revisions
+        return revisions, hashes
 
     plan_path = change_root / packet["plan_file"]
     expected_plan_status = {
@@ -153,26 +177,27 @@ def _materialized_artifacts(root, change_id, target_state):
     if plan.get("status") != expected_plan_status or validate_plan(plan_path, design_path):
         raise RoutePhaseError(f"target state {target_state} is not materialized")
     revisions["plan"] = plan.get("revision")
-    return revisions
+    hashes["plan"] = hashlib.sha256(plan_path.read_bytes()).hexdigest()
+    return revisions, hashes
 
 
-def _gate_evidence_matches(paths, gate, change_id, head, revisions):
+def _gate_evidence_matches(paths, gate, change_id, head, revisions, hashes, root):
     for path in paths:
         try:
             record = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             continue
-        if not isinstance(record, dict):
-            continue
-        record_revisions = record.get("artifact_revisions")
-        if not isinstance(record_revisions, dict):
+        try:
+            validate_review_package(record, root)
+        except ReviewPackageError:
             continue
         if (
             record.get("gate") == gate
-            and record.get("status") == "ready_for_review"
+            and record.get("status") == "gate_passed"
             and record.get("change_id") == change_id
             and record.get("current_commit") == head
-            and all(record_revisions.get(name) == revision for name, revision in revisions.items())
+            and record.get("artifact_revisions") == revisions
+            and record.get("artifact_hashes") == hashes
         ):
             return True
     return False
@@ -193,8 +218,10 @@ def _result(task_type, root, change_id, current_state, target_state, **extra):
 
 
 def _commit_exists(root, commit):
+    if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{7,64}", commit):
+        return False
     result = subprocess.run(
-        ["git", "-C", str(root), "cat-file", "-e", f"{commit}^{{commit}}"],
+        ["git", "-C", str(root), "merge-base", "--is-ancestor", commit, "HEAD"],
         check=False,
         capture_output=True,
     )
@@ -247,12 +274,12 @@ def record_transition(
     if not evidence_paths:
         raise RoutePhaseError("evidence is required")
     path = root / ".spec-harness/runs" / change_id / "progress.md"
-    ledger_state = _last_transition_state(path)
+    ledger_state = _last_transition_state(root, path)
     if ledger_state is not None and ledger_state != current_state:
         raise RoutePhaseError(
             f"ledger current state is {ledger_state}, got {current_state}"
         )
-    revisions = _materialized_artifacts(root, change_id, target_state)
+    revisions, artifact_hashes = _materialized_artifacts(root, change_id, target_state)
     expected_revision = revisions.get("plan", revisions.get("design"))
     if expected_revision is not None and artifact_revision != expected_revision:
         raise RoutePhaseError(
@@ -281,7 +308,13 @@ def record_transition(
     head = _head_commit(root)
     evidence_gate = EVIDENCE_GATES.get(target_state)
     if evidence_gate and not _gate_evidence_matches(
-        resolved_evidence, evidence_gate, change_id, head, revisions
+        resolved_evidence,
+        evidence_gate,
+        change_id,
+        head,
+        revisions,
+        artifact_hashes,
+        root,
     ):
         raise RoutePhaseError(
             f"{evidence_gate} gate evidence does not match current transition"
@@ -366,6 +399,25 @@ def route_phase(project_root, change_id):
     if design_metadata.get("status") != "frozen":
         return _result(
             "design",
+            root,
+            change_id,
+            "DESIGN_DRAFT",
+            "DESIGN_FROZEN",
+            risk=risk,
+            required_gates=["design"],
+        )
+    ledger_state = _last_transition_state(root, progress_path)
+    lifecycle_order = {
+        "DESIGN_FROZEN": 1,
+        "PLAN_READY": 2,
+        "BATCHES_RUNNING": 3,
+        "BATCHES_REVIEWED": 4,
+        "INTEGRATION_VERIFIED": 5,
+        "MERGED": 6,
+    }
+    if lifecycle_order.get(ledger_state, 0) < lifecycle_order["DESIGN_FROZEN"]:
+        return _result(
+            "review",
             root,
             change_id,
             "DESIGN_DRAFT",

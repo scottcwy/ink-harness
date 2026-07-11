@@ -16,6 +16,8 @@ Required evidence:
 
 Exit: Design becomes `frozen` with positive revision, approval actor, and approval date.
 
+The frozen file alone is not Gate evidence. Planning remains blocked until a `gate_passed` Design review package is rebuilt against current HEAD and the `DESIGN_DRAFT -> DESIGN_FROZEN` transition is recorded.
+
 The Spec Review Agent does not review implementation code or approve code quality.
 
 ## Batch Gate
@@ -52,9 +54,11 @@ Required evidence:
 
 Exit: ordinary Batch may auto-merge; high-risk Batch waits for human merge approval.
 
-Build review packages from the validated effective project adapter. It is the only authority for required checks, gate owners, and project-added high-risk categories.
+Build review packages from the canonical committed `.spec-harness/project.yaml`. It is the only authority for required checks, gate owners, and project-added high-risk categories. Alternate caller-selected adapters are invalid.
 
-Review input must provide repository-local `implement-design.md` and, for Batch or Integration Gate, `implement-plan.md`. The package reads current `change_id` and revisions from those files and hashes their contents. Caller-declared revisions are accepted only when they exactly match the files.
+Review input must provide the configured Change Packet `implement-design.md` and, for Batch or Integration Gate, `implement-plan.md`. Configuration, Design, and Plan bytes must match the stated Git HEAD. The package reads current `change_id` and revisions from those files and hashes their contents. Caller-declared revisions are accepted only when they exactly match the files.
+
+A completed package has `status: gate_passed`. Before a lifecycle transition trusts it, Ink-Harness rebuilds the package from its recorded paths and current repository state and requires exact equality, including required checks, owners, approvals, artifact hashes, evidence hashes, risks, and blocking findings.
 
 Approval paths must point to YAML records with:
 
