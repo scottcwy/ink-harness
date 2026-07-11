@@ -1,0 +1,89 @@
+import importlib.util
+import tempfile
+import unittest
+from pathlib import Path
+
+
+SKILL_ROOT = Path(__file__).resolve().parents[1]
+MODULE_PATH = SKILL_ROOT / "scripts" / "init_project.py"
+
+
+def load_initializer():
+    if not MODULE_PATH.exists():
+        return None
+    spec = importlib.util.spec_from_file_location("ink_harness_init_project", MODULE_PATH)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+def snapshot(root):
+    result = {}
+    for path in sorted(root.rglob("*")):
+        relative = str(path.relative_to(root))
+        result[relative] = None if path.is_dir() else path.read_bytes()
+    return result
+
+
+class ProjectInitializationTests(unittest.TestCase):
+    def setUp(self):
+        self.module = load_initializer()
+        self.assertIsNotNone(self.module, "init_project.py must exist")
+        self.tempdir = tempfile.TemporaryDirectory()
+        self.root = Path(self.tempdir.name)
+        (self.root / ".git").mkdir()
+        (self.root / "package.json").write_text(
+            '{"name":"sample","scripts":{"test":"vitest run","lint":"eslint .","build":"tsc"}}',
+            encoding="utf-8",
+        )
+
+    def tearDown(self):
+        self.tempdir.cleanup()
+
+    def test_detection_does_not_write_files(self):
+        before = snapshot(self.root)
+        result = self.module.detect_project(self.root)
+        self.assertEqual(before, snapshot(self.root))
+        self.assertEqual("sample", result["name"])
+
+    def test_proposal_detects_package_manager_and_commands(self):
+        (self.root / "pnpm-workspace.yaml").write_text("packages: []\n", encoding="utf-8")
+        proposal = self.module.build_config_proposal(self.root)
+        self.assertEqual("pnpm", proposal["project"]["package_manager"])
+        self.assertEqual("rtk pnpm test", proposal["commands"]["test"])
+        self.assertEqual("rtk pnpm lint", proposal["commands"]["lint"])
+
+    def test_unconfirmed_init_refuses_to_write(self):
+        before = snapshot(self.root)
+        with self.assertRaises(self.module.ConfirmationRequired):
+            self.module.initialize_project(self.root, confirmed=False)
+        self.assertEqual(before, snapshot(self.root))
+
+    def test_confirmed_init_creates_adapter_and_missing_document_roots(self):
+        created = self.module.initialize_project(self.root, confirmed=True)
+        self.assertTrue((self.root / ".spec-harness/project.yaml").is_file())
+        self.assertTrue((self.root / "docs/product/PRODUCT.md").is_file())
+        self.assertTrue((self.root / "docs/system/SYSTEM.md").is_file())
+        self.assertTrue((self.root / "docs/system/adr").is_dir())
+        self.assertTrue((self.root / "docs/changes").is_dir())
+        self.assertIn(".spec-harness/project.yaml", created)
+
+    def test_init_does_not_overwrite_existing_documents(self):
+        product = self.root / "docs/product/PRODUCT.md"
+        product.parent.mkdir(parents=True)
+        product.write_text("# Existing Product\n", encoding="utf-8")
+        self.module.initialize_project(self.root, confirmed=True)
+        self.assertEqual("# Existing Product\n", product.read_text(encoding="utf-8"))
+
+    def test_local_yaml_is_added_to_gitignore_once(self):
+        gitignore = self.root / ".gitignore"
+        gitignore.write_text("node_modules/\n", encoding="utf-8")
+        self.module.initialize_project(self.root, confirmed=True)
+        self.module.initialize_project(self.root, confirmed=True)
+        lines = gitignore.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(1, lines.count(".spec-harness/local.yaml"))
+
+
+if __name__ == "__main__":
+    unittest.main()
