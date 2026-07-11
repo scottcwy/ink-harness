@@ -1,0 +1,57 @@
+# Review Gate Contracts
+
+## Design Gate
+
+Owner: Spec Review Agent.
+
+Required evidence:
+
+- Context Manifest resolves to current Product, System, and ADR sources.
+- Goals and non-goals are explicit.
+- Behavior, invariants, edge cases, and failure paths are unambiguous.
+- Acceptance Criteria are observable and use stable IDs.
+- Verification Matrix covers each Acceptance Criterion.
+- Risk and approval requirements are classified.
+- Human product approval is recorded.
+
+Exit: Design becomes `frozen` with positive revision, approval actor, and approval date.
+
+The Spec Review Agent does not review implementation code or approve code quality.
+
+## Batch Gate
+
+Owner: Code Review Agent.
+
+Required evidence:
+
+- Diff is limited to the Batch scope.
+- Referenced Acceptance Criteria are satisfied.
+- Required test and structural checks passed on the reviewed commit.
+- Skipped test layers have explicit reasons.
+- Documentation impact follows project policy.
+- Code Necessity findings are resolved or explicitly deferred as non-blocking uncertainty.
+- Implementer and reviewer identities differ.
+
+Exit: Batch is eligible for serialized integration.
+
+The Code Review Agent cannot redefine frozen behavior or modify the Design to match the implementation.
+
+## Integration Gate
+
+Owner: Tech Lead Agent.
+
+Required evidence:
+
+- Branch is current with the target branch.
+- Required Pre-Merge checks passed on the current head.
+- Cross-Batch interfaces remain consistent.
+- Merge order remains valid.
+- High-risk human approval exists when required.
+- Rollback requirements are satisfied.
+- No blocking Design or Batch finding remains.
+
+Exit: ordinary Batch may auto-merge; high-risk Batch waits for human merge approval.
+
+## Findings
+
+Classify findings as blocking or non-blocking. A blocking finding prevents the gate from passing. Fixes must be reviewed again by the gate owner; a fix report is not approval.

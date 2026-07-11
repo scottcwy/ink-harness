@@ -1,85 +1,176 @@
 ---
 name: ink-harness
-description: [TODO: Complete and informative explanation of what the skill does and when to use it. Include WHEN to use this skill - specific scenarios, file types, or tasks that trigger it.]
+description: "Use when Codex must initialize or operate a reusable spec-driven engineering workflow: clarify product intent, create or review an Implementation Design, create an Implementation Plan, split work into independently mergeable PR batches, coordinate worktrees or implementation agents, enforce Design/Batch/Integration review gates, audit evidence or unnecessary code, recover an interrupted change, or decide whether a small change can use a lightweight PR Contract."
 ---
 
-# Ink Harness
+# Ink-Harness
 
-## Overview
+Turn product intent into controlled, evidence-backed changes. Treat the workflow as a state machine: classify first, load only the contracts for the active phase, enforce its entry and exit gates, and persist evidence before advancing.
 
-[TODO: 1-2 sentences explaining what this skill enables]
+## Phase 0: Classify Before Acting
 
-## Structuring This Skill
+Determine exactly one task type:
 
-[TODO: Choose the structure that best fits this skill's purpose. Common patterns:
+- `init`: create or repair `.spec-harness/project.yaml`
+- `design`: clarify intent and create or amend `implement-design.md`
+- `plan`: create or revise `implement-plan.md` from a frozen design
+- `execute`: implement approved Mergeable Batches
+- `review`: run the Design, Batch, or Integration Gate
+- `audit`: run structural or deep quality checks
+- `resume`: recover from repository and run state
 
-**1. Workflow-Based** (best for sequential processes)
-- Works well when there are clear step-by-step procedures
-- Example: DOCX skill with "Workflow Decision Tree" -> "Reading" -> "Creating" -> "Editing"
-- Structure: ## Overview -> ## Workflow Decision Tree -> ## Step 1 -> ## Step 2...
+Inspect the repository before asking questions. Locate `AGENTS.md`, project instructions, Git state, existing documents, tests, commands, and `.spec-harness/`. Never ask the user for facts that can be discovered locally.
 
-**2. Task-Based** (best for tool collections)
-- Works well when the skill offers different operations/capabilities
-- Example: PDF skill with "Quick Start" -> "Merge PDFs" -> "Split PDFs" -> "Extract Text"
-- Structure: ## Overview -> ## Quick Start -> ## Task Category 1 -> ## Task Category 2...
+When a project adapter exists, run:
 
-**3. Reference/Guidelines** (best for standards or specifications)
-- Works well for brand guidelines, coding standards, or requirements
-- Example: Brand styling with "Brand Guidelines" -> "Colors" -> "Typography" -> "Features"
-- Structure: ## Overview -> ## Guidelines -> ## Specifications -> ## Usage...
+```bash
+python3 <skill-root>/scripts/route_phase.py \
+  --project-root <absolute-project-root> \
+  --change-id <change-id>
+```
 
-**4. Capabilities-Based** (best for integrated systems)
-- Works well when the skill provides multiple interrelated features
-- Example: Product Management with "Core Capabilities" -> numbered capability list
-- Structure: ## Overview -> ## Core Capabilities -> ### 1. Feature -> ### 2. Feature...
+Treat the router result as the current lifecycle state. Do not skip directly to the user's requested later phase when an earlier required gate is incomplete.
 
-Patterns can be mixed and matched as needed. Most skills combine patterns (e.g., start with task-based, add workflow for complex operations).
+## Classify The Change
 
-Delete this entire "Structuring This Skill" section when done - it's just guidance.]
+Use a Change Packet when the change adds or alters any of:
 
-## [TODO: Replace with the first main section based on chosen structure]
+- user-visible behavior or product scope
+- public interfaces or external behavior
+- data models or migrations
+- architecture or module ownership
+- configuration contracts
+- critical business workflows
+- error-handling contracts
 
-[TODO: Add content here. See examples in existing skills:
-- Code samples for technical skills
-- Decision trees for complex workflows
-- Concrete examples with realistic user requests
-- References to scripts/templates/references as needed]
+Eligible small fixes, dependency updates, internal refactors, and documentation corrections may use the PR Contract template when none of those semantics change.
 
-## Resources (optional)
+For substantial changes, implementation is forbidden until:
 
-Create only the resource directories this skill actually needs. Delete this section if no resources are required.
+1. `implement-design.md` is `frozen` and approved.
+2. `implement-plan.md` references the exact frozen design revision.
+3. Each Batch maps to Acceptance Criteria and verification evidence.
 
-### scripts/
-Executable code (Python/Bash/etc.) that can be run directly to perform specific operations.
+## Load Phase Contracts
 
-**Examples from other skills:**
-- PDF skill: `fill_fillable_fields.py`, `extract_form_field_info.py` - utilities for PDF manipulation
-- DOCX skill: `document.py`, `utilities.py` - Python modules for document processing
+Read the referenced file completely when entering its phase:
 
-**Appropriate for:** Python scripts, shell scripts, or any executable code that performs automation, data processing, or specific operations.
+- Design, amendment, state transition, and resume: [references/lifecycle.md](references/lifecycle.md)
+- Design, Batch, or Integration review: [references/review-gates.md](references/review-gates.md)
+- Agent dispatch, ownership, and escalation: [references/agent-contracts.md](references/agent-contracts.md)
+- Verification Matrix, CI, or completion evidence: [references/evidence-rules.md](references/evidence-rules.md)
+- Risk, approval, rollback, safety, or unnecessary-code decisions: [references/risk-policy.md](references/risk-policy.md)
 
-**Note:** Scripts may be executed without loading into context, but can still be read by Codex for patching or environment adjustments.
+Do not load every reference by default.
 
-### references/
-Documentation and reference material intended to be loaded into context to inform Codex's process and thinking.
+## Initialization
 
-**Examples from other skills:**
-- Product management: `communication.md`, `context_building.md` - detailed workflow guides
-- BigQuery: API reference documentation and query examples
-- Finance: Schema documentation, company policies
+Run detection or proposal before writing:
 
-**Appropriate for:** In-depth documentation, API references, database schemas, comprehensive guides, or any detailed information that Codex should reference while working.
+```bash
+python3 <skill-root>/scripts/init_project.py --project-root <root> --detect
+python3 <skill-root>/scripts/init_project.py --project-root <root> --proposal
+```
 
-### assets/
-Files not intended to be loaded into context, but rather used within the output Codex produces.
+Require Tech Lead confirmation before:
 
-**Examples from other skills:**
-- Brand styling: PowerPoint template files (.pptx), logo files
-- Frontend builder: HTML/React boilerplate project directories
-- Typography: Font files (.ttf, .woff2)
+```bash
+python3 <skill-root>/scripts/init_project.py --project-root <root> --confirm
+```
 
-**Appropriate for:** Templates, boilerplate code, document templates, images, icons, fonts, or any files meant to be copied or used in the final output.
+Initialization writes only missing files. It must not migrate or overwrite existing product or system documents without explicit authorization.
 
----
+Validate the resulting adapter:
 
-**Not every skill requires all three types of resources.**
+```bash
+python3 <skill-root>/scripts/validate_config.py \
+  <root>/.spec-harness/project.yaml \
+  --project-root <root>
+```
+
+## Design
+
+Use the product source for human intent and the system source for engineering constraints. Ask one unresolved decision at a time and provide a recommendation with its reason and disagreement risk.
+
+The Implementation Design owns:
+
+- Context Manifest
+- product delta
+- goals and non-goals
+- behavior and invariants
+- technical design
+- stable Acceptance Criteria IDs
+- Verification Matrix
+- risk, rollout, rollback, and amendments
+
+An Implementation Agent cannot edit a frozen design. A behavior, invariant, or Acceptance Criteria change requires an amendment and a new Design Gate.
+
+Validate before freezing:
+
+```bash
+python3 <skill-root>/scripts/validate_design.py <implement-design.md>
+```
+
+## Plan
+
+Create one Mergeable Batch per independently verifiable pull request. Commits inside the PR must be coherent and revertible, but need not be independently production-ready.
+
+Each Batch declares exact files, interfaces, dependencies, Acceptance Criteria, verification, documentation impact, risk, rollback, and execution evidence.
+
+Validate the plan against the frozen design:
+
+```bash
+python3 <skill-root>/scripts/validate_plan.py \
+  <implement-plan.md> \
+  --design <implement-design.md>
+```
+
+## Execute
+
+Use one worktree, branch, and Implementation Agent per Mergeable Batch. The Implementation Agent cannot approve its own work.
+
+Parallel dispatch is allowed only when every concurrent pair has:
+
+- no logical dependency
+- no shared modified file
+- no shared public interface
+- no dependency on an unmerged schema or configuration change
+- independent Acceptance Criteria and verification
+- merge-order-independent behavior
+
+Unproven independence means sequential execution. Implementation and Batch Review may run concurrently across proven-independent Batches; rebase, current-head CI, Integration Gate, and merge remain serialized by the Tech Lead.
+
+## Review
+
+Keep the gates separate:
+
+- Spec Review Agent owns Design Gate.
+- Code Review Agent owns Batch Gate.
+- Tech Lead Agent owns Integration Gate, merge order, and final adjudication.
+
+Build a deterministic package before claiming a gate is ready:
+
+```bash
+python3 <skill-root>/scripts/build_review_package.py \
+  --input <review-input.json> \
+  --output <review-package.json>
+```
+
+Reviewer reports do not replace fresh command evidence.
+
+## Resume
+
+Trust Git, pull requests, artifact revisions, and `.spec-harness/runs/<change>/progress.md` over conversation memory. Never re-dispatch a Batch recorded complete unless repository evidence proves the ledger is wrong.
+
+## Hard Rules
+
+1. Do not implement a substantial change without a frozen Design and valid Plan.
+2. Do not silently alter frozen behavior, invariants, or Acceptance Criteria.
+3. Do not let an Implementation Agent approve its own work.
+4. Do not run parallel Batches when independence is unproven.
+5. Do not classify code as unnecessary because tests alone remain green.
+6. Do not weaken safety rules through local configuration or run arguments.
+7. Do not expose secrets in configuration, prompts, evidence, or reports.
+8. Do not auto-merge high-risk changes without recorded human approval.
+9. Do not claim completion without fresh verification on the current head.
+10. Do not rewrite existing project documentation during initialization without explicit authorization.
