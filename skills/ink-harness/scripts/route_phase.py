@@ -13,7 +13,11 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from common import deep_merge, load_yaml, parse_markdown_artifact
-from build_review_package import ReviewPackageError, validate_review_package
+from build_review_package import (
+    ReviewPackageError,
+    validate_review_package,
+    validate_review_package_snapshot,
+)
 from validate_config import validate_project_config
 from validate_design import validate_design
 from validate_plan import validate_plan
@@ -82,6 +86,12 @@ def _last_transition_state(root, path):
         except json.JSONDecodeError:
             continue
         if not isinstance(record, dict) or not isinstance(record.get("target_state"), str):
+            continue
+        current_state = record.get("current_state")
+        target_state = record.get("target_state")
+        if target_state not in ALLOWED_TRANSITIONS.get(current_state, set()):
+            continue
+        if last_state is not None and current_state != last_state:
             continue
         evidence = record.get("evidence")
         if not _commit_exists(root, record.get("commit")) or not isinstance(evidence, list):
@@ -214,25 +224,6 @@ def _gate_evidence_matches(paths, gate, change_id, head, revisions, hashes, root
     return False
 
 
-def _package_files_match(root, records):
-    if not isinstance(records, dict):
-        return False
-    for record in records.values():
-        if not isinstance(record, dict):
-            return False
-        path = Path(str(record.get("path", ""))).resolve()
-        try:
-            path.relative_to(root)
-        except ValueError:
-            return False
-        if (
-            not path.is_file()
-            or hashlib.sha256(path.read_bytes()).hexdigest() != record.get("sha256")
-        ):
-            return False
-    return True
-
-
 def _ledger_gate_evidence_matches(root, change_id, transition, paths):
     target_state = transition.get("target_state")
     gate = EVIDENCE_GATES.get(target_state)
@@ -258,8 +249,10 @@ def _ledger_gate_evidence_matches(root, change_id, transition, paths):
             continue
         if not isinstance(package, dict):
             continue
-        approvals = package.get("approvals")
-        package_evidence = package.get("evidence")
+        try:
+            validate_review_package_snapshot(package, root)
+        except ReviewPackageError:
+            continue
         if (
             package.get("gate") != gate
             or package.get("status") != "gate_passed"
@@ -279,21 +272,7 @@ def _ledger_gate_evidence_matches(root, change_id, transition, paths):
             or Path(str(package.get("project_config", ""))).resolve() != config_path
             or package.get("project_config_sha256") != config_hash
             or package.get("blocking_findings") != []
-            or not _package_files_match(root, approvals)
-            or not _package_files_match(root, package_evidence)
         ):
-            continue
-        if gate == "design" and "product" not in approvals:
-            continue
-        if gate in {"batch", "integration"}:
-            if package.get("implementer") == package.get("reviewer"):
-                continue
-            if set(package_evidence) != set(config["pre_merge"]["required"]):
-                continue
-        high_risk = set(package.get("risks") or []) & set(
-            config["merge"]["require_human_approval"]
-        )
-        if gate == "integration" and high_risk and "human" not in approvals:
             continue
         return True
     return False
@@ -362,20 +341,23 @@ def _completed_batches(root, progress_path):
             package = json.loads(review_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             continue
+        try:
+            validate_review_package_snapshot(package, root)
+        except ReviewPackageError:
+            continue
         config = _effective_config(root)
         expected_owner = config["review"]["batch_gate"]["owner"]
+        config_hash = hashlib.sha256(
+            (root / ".spec-harness/project.yaml").read_bytes()
+        ).hexdigest()
         if (
-            not isinstance(package, dict)
-            or package.get("gate") != "batch"
-            or package.get("status") != "gate_passed"
+            package.get("gate") != "batch"
+            or package.get("batch_id") != batch_id
             or package.get("change_id") != change_id
             or package.get("current_commit") != commit
             or package.get("reviewer") != expected_owner
-            or package.get("implementer") == expected_owner
-            or package.get("blocking_findings") != []
             or package.get("required_checks") != list(config["pre_merge"]["required"])
-            or set(package.get("evidence") or {}) != set(config["pre_merge"]["required"])
-            or not _package_files_match(root, package.get("evidence"))
+            or package.get("project_config_sha256") != config_hash
         ):
             continue
         completed.append(batch_id)
@@ -407,6 +389,7 @@ def record_batch_completion(project_root, change_id, batch_id, review_package):
     head = _head_commit(root)
     if (
         package.get("gate") != "batch"
+        or package.get("batch_id") != batch_id
         or package.get("change_id") != change_id
         or package.get("current_commit") != head
     ):

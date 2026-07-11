@@ -60,6 +60,8 @@ Review input must provide the configured Change Packet `implement-design.md` and
 
 A completed package has `status: gate_passed`. Before a lifecycle transition trusts it, Ink-Harness rebuilds the package from its recorded paths and current repository state and requires exact equality, including required checks, owners, approvals, artifact hashes, evidence hashes, risks, and blocking findings.
 
+Batch Gate packages include one `batch_id` that must exist in the committed Plan. The same package cannot mark another Batch complete. When the reviewed commit is an ancestor of current HEAD, snapshot validation reads configuration, Design, and Plan blobs from that commit and revalidates the complete package contract.
+
 Risk categories come from the committed Design frontmatter. Review input must match that list exactly; an empty or reduced caller list cannot waive Design-declared risk or human approval.
 
 Approval paths must point to YAML records with:

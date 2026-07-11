@@ -119,8 +119,11 @@ class ReviewPackageTests(unittest.TestCase):
             "plan_path": str(self.plan_path),
             "artifact_revisions": None,
             "blocking_findings": [],
+            "batch_id": "B-01",
         }
         payload.update(overrides)
+        if payload["gate"] != "batch" and "batch_id" not in overrides:
+            payload["batch_id"] = None
         return self.module.build_review_package(**payload)
 
     def approval(
@@ -170,6 +173,13 @@ class ReviewPackageTests(unittest.TestCase):
                 implementer="agent-1",
                 reviewer="agent-1",
             )
+
+    def test_batch_package_rejects_unknown_batch_id(self):
+        with self.assertRaisesRegex(
+            self.module.ReviewPackageError,
+            "batch_id B-99 is not declared in the Plan",
+        ):
+            self.build(batch_id="B-99")
 
     def test_integration_package_requires_fresh_head_evidence(self):
         stale = self.evidence(commit="old0000")

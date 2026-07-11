@@ -158,6 +158,7 @@ class PhaseRouterTests(unittest.TestCase):
             design_path=str(change / "implement-design.md"),
             plan_path=str(change / "implement-plan.md"),
             artifact_revisions=None,
+            batch_id="B-01",
         )
         package_path = self.root / "reviews/batch-package.json"
         package_path.write_text(json.dumps(package) + "\n", encoding="utf-8")
@@ -389,6 +390,28 @@ class PhaseRouterTests(unittest.TestCase):
         self.assertEqual(0, process.returncode, process.stderr)
         ledger = self.root / ".spec-harness/runs/sample-change/progress.md"
         self.assertIn("batch-complete ", ledger.read_text(encoding="utf-8"))
+
+    def test_batch_package_cannot_record_another_batch_id(self):
+        self.configure()
+        change = self.root / "docs/changes/sample-change"
+        change.mkdir(parents=True)
+        (change / "implement-design.md").write_text(design_text(revision=1), encoding="utf-8")
+        (change / "implement-plan.md").write_text(
+            plan_text(design_revision=1).replace("status: planned", "status: in_progress"),
+            encoding="utf-8",
+        )
+        commit = self.approve_existing_design(revision=1)
+        package = self.batch_gate_evidence(commit)
+        with self.assertRaisesRegex(
+            self.module.RoutePhaseError,
+            "batch review package does not match current Batch",
+        ):
+            self.module.record_batch_completion(
+                self.root,
+                "sample-change",
+                "B-99",
+                str(package),
+            )
 
     def test_blocked_plan_routes_to_blocked_review(self):
         self.assertIsNotNone(self.module, "route_phase.py must exist")
@@ -700,6 +723,43 @@ class PhaseRouterTests(unittest.TestCase):
         routed = self.module.route_phase(self.root, "sample-change")
         self.assertEqual("review", routed["task_type"])
         self.assertEqual("DESIGN_DRAFT", routed["current_state"])
+
+    def test_router_rejects_invalid_transition_chain_with_real_package(self):
+        result, evidence = self.prepared_transition()
+        package = json.loads(evidence.read_text(encoding="utf-8"))
+        commit = subprocess.run(
+            ["git", "-C", str(self.root), "rev-parse", "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        ledger = self.root / ".spec-harness/runs/sample-change/progress.md"
+        ledger.parent.mkdir(parents=True, exist_ok=True)
+        ledger.write_text(
+            "transition "
+            + json.dumps(
+                {
+                    "timestamp": "2026-07-11T12:00:00Z",
+                    "current_state": "UNINITIALIZED",
+                    "target_state": result["target_state"],
+                    "task_type": "design",
+                    "actor": "spec-review-agent",
+                    "artifact_revision": 2,
+                    "artifact_hashes": package["artifact_hashes"],
+                    "commit": commit,
+                    "evidence": [
+                        {
+                            "path": str(evidence.relative_to(self.root)),
+                            "sha256": hashlib.sha256(evidence.read_bytes()).hexdigest(),
+                        }
+                    ],
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        routed = self.module.route_phase(self.root, "sample-change")
+        self.assertEqual("review", routed["task_type"])
 
     def test_design_amendment_requires_new_design_gate(self):
         result, evidence = self.prepared_transition()
