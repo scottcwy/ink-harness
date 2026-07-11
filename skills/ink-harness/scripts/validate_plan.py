@@ -182,6 +182,26 @@ def validate_plan(plan_path, design_path):
                     for item in metadata[list_field]
                     if isinstance(item, str) and item.strip()
                 ]
+        normalized_files = []
+        invalid_file_path = False
+        for file_path in metadata["files"]:
+            normalized = posixpath.normpath(file_path)
+            if (
+                posixpath.isabs(file_path)
+                or "\\" in file_path
+                or normalized in {"", ".", ".."}
+                or normalized.startswith("../")
+            ):
+                invalid_file_path = True
+                continue
+            normalized_files.append(normalized)
+        if invalid_file_path:
+            errors.append(f"Batch {batch_id}: files must be project-relative paths")
+        metadata["files"] = normalized_files
+        if not normalized_files:
+            errors.append(
+                f"Batch {batch_id}: files must contain at least one project-relative path"
+            )
         parallel_group = metadata.get("parallel_group")
         if parallel_group is not None and not (
             isinstance(parallel_group, str) and parallel_group.strip()

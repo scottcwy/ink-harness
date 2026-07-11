@@ -27,6 +27,8 @@ Each evidence record includes:
 
 The evidence path must exist inside the project when the review package is built. Evidence recorded for another commit, a missing or changed file, a nonzero exit status, or a caller-invented check list blocks the gate. Configuration and reviewed Change Packet artifacts must match the current HEAD blob.
 
+Resumable Batch completion uses a `batch-complete` JSON Line that binds the Batch ID and reachable commit to a Batch Gate package path and SHA-256. Legacy free-form `review clean` text, missing packages, changed packages, or changed command evidence do not mark a Batch complete.
+
 ## Pre-Merge Gate
 
 Target: p95 under 10 minutes.

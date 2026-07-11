@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import re
 import subprocess
 import tempfile
@@ -83,6 +84,26 @@ class ReviewPackageTests(unittest.TestCase):
     def write_config(self, config):
         self.config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
 
+    def set_design_risks(self, risks):
+        text = self.design_path.read_text(encoding="utf-8")
+        text = re.sub(r"^risks:.*$", f"risks: {json.dumps(risks)}", text, flags=re.MULTILINE)
+        self.design_path.write_text(text, encoding="utf-8")
+        subprocess.run(
+            ["git", "-C", str(self.root), "add", str(self.design_path.relative_to(self.root))],
+            check=True,
+        )
+        subprocess.run(
+            ["git", "-C", str(self.root), "commit", "-m", "classify design risk"],
+            check=True,
+            capture_output=True,
+        )
+        self.current_commit = subprocess.run(
+            ["git", "-C", str(self.root), "rev-parse", "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
     def build(self, **overrides):
         payload = {
             "gate": "batch",
@@ -163,6 +184,7 @@ class ReviewPackageTests(unittest.TestCase):
             )
 
     def test_high_risk_package_requires_human_approval(self):
+        self.set_design_risks(["payment"])
         with self.assertRaisesRegex(
             self.module.ReviewPackageError,
             "payment risk requires human approval",
@@ -174,6 +196,7 @@ class ReviewPackageTests(unittest.TestCase):
             )
 
     def test_high_risk_design_uses_product_approval_without_merge_approval(self):
+        self.set_design_risks(["payment"])
         package = self.build(
             gate="design",
             implementer=None,
@@ -254,6 +277,7 @@ class ReviewPackageTests(unittest.TestCase):
             capture_output=True,
             text=True,
         ).stdout.strip()
+        self.set_design_risks(["model_policy"])
         with self.assertRaisesRegex(
             self.module.ReviewPackageError,
             "model_policy risk requires human approval",
@@ -382,6 +406,7 @@ class ReviewPackageTests(unittest.TestCase):
             )
 
     def test_rejects_human_approval_for_wrong_revision(self):
+        self.set_design_risks(["payment"])
         with self.assertRaisesRegex(
             self.module.ReviewPackageError,
             "human approval record plan revision must be 3",
@@ -401,6 +426,7 @@ class ReviewPackageTests(unittest.TestCase):
             )
 
     def test_rejects_human_approval_without_required_risk(self):
+        self.set_design_risks(["payment"])
         with self.assertRaisesRegex(
             self.module.ReviewPackageError,
             "human approval record does not cover risk payment",
@@ -417,6 +443,14 @@ class ReviewPackageTests(unittest.TestCase):
                     )
                 },
             )
+
+    def test_rejects_caller_risks_that_omit_design_risk(self):
+        self.set_design_risks(["payment"])
+        with self.assertRaisesRegex(
+            self.module.ReviewPackageError,
+            "risks must match design artifact",
+        ):
+            self.build(risks=[])
 
 
 if __name__ == "__main__":

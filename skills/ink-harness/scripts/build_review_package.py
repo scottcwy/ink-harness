@@ -75,6 +75,11 @@ def _artifact_state(root, design_path, plan_path, gate):
         raise ReviewPackageError("design artifact must be frozen")
     if not isinstance(design_revision, int) or design_revision < 1:
         raise ReviewPackageError("design artifact revision is required")
+    design_risks = design.get("risks") or []
+    if not isinstance(design_risks, list) or not all(
+        isinstance(risk, str) and risk.strip() for risk in design_risks
+    ):
+        raise ReviewPackageError("design artifact risks must be a string list")
 
     revisions = {"design": design_revision}
     paths = {"design": str(design_file)}
@@ -100,7 +105,7 @@ def _artifact_state(root, design_path, plan_path, gate):
         revisions["plan"] = plan_revision
         paths["plan"] = str(plan_file)
         hashes["plan"] = hashlib.sha256(plan_file.read_bytes()).hexdigest()
-    return change_id, revisions, paths, hashes
+    return change_id, revisions, paths, hashes, sorted(set(design_risks))
 
 
 def _approval_record(root, path, label, role, change_id, revisions, required_risks=()):
@@ -197,9 +202,22 @@ def build_review_package(
     if not canonical_config.is_file():
         raise ReviewPackageError("project configuration path does not exist")
     _require_head_blob(root, canonical_config, "project configuration")
-    change_id, current_revisions, artifact_paths, artifact_hashes = _artifact_state(
+    (
+        change_id,
+        current_revisions,
+        artifact_paths,
+        artifact_hashes,
+        design_risks,
+    ) = _artifact_state(
         root, design_path, plan_path, gate
     )
+    if (
+        not isinstance(risks, list)
+        or not all(isinstance(risk, str) and risk.strip() for risk in risks)
+        or sorted(set(risks)) != design_risks
+    ):
+        raise ReviewPackageError("risks must match design artifact")
+    risks = design_risks
     if artifact_revisions is not None and artifact_revisions != current_revisions:
         raise ReviewPackageError("artifact_revisions must match current artifact files")
     try:

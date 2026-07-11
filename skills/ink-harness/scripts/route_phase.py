@@ -103,6 +103,17 @@ def _last_transition_state(root, path):
             ):
                 valid_evidence = False
                 break
+        if valid_evidence and record.get("target_state") in EVIDENCE_GATES:
+            valid_evidence = _ledger_gate_evidence_matches(
+                root,
+                path.parent.name,
+                record,
+                [
+                    (root / str(item["path"])).resolve()
+                    for item in evidence
+                    if isinstance(item, dict) and item.get("path")
+                ],
+            )
         if valid_evidence:
             last_state = record["target_state"]
     return last_state
@@ -203,6 +214,91 @@ def _gate_evidence_matches(paths, gate, change_id, head, revisions, hashes, root
     return False
 
 
+def _package_files_match(root, records):
+    if not isinstance(records, dict):
+        return False
+    for record in records.values():
+        if not isinstance(record, dict):
+            return False
+        path = Path(str(record.get("path", ""))).resolve()
+        try:
+            path.relative_to(root)
+        except ValueError:
+            return False
+        if (
+            not path.is_file()
+            or hashlib.sha256(path.read_bytes()).hexdigest() != record.get("sha256")
+        ):
+            return False
+    return True
+
+
+def _ledger_gate_evidence_matches(root, change_id, transition, paths):
+    target_state = transition.get("target_state")
+    gate = EVIDENCE_GATES.get(target_state)
+    if gate is None:
+        return True
+    try:
+        config = _effective_config(root)
+        revisions, hashes = _materialized_artifacts(root, change_id, target_state)
+    except (OSError, ValueError, RoutePhaseError):
+        return False
+    expected_owner = config["review"][GATED_TARGETS[target_state]]["owner"]
+    roles = {
+        "design": config["review"]["design_gate"]["owner"],
+        "batch": config["review"]["batch_gate"]["owner"],
+        "integration": config["review"]["integration_gate"]["owner"],
+    }
+    config_path = (root / ".spec-harness/project.yaml").resolve()
+    config_hash = hashlib.sha256(config_path.read_bytes()).hexdigest()
+    for path in paths:
+        try:
+            package = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(package, dict):
+            continue
+        approvals = package.get("approvals")
+        package_evidence = package.get("evidence")
+        if (
+            package.get("gate") != gate
+            or package.get("status") != "gate_passed"
+            or package.get("change_id") != change_id
+            or package.get("current_commit") != transition.get("commit")
+            or package.get("artifact_revisions") != revisions
+            or package.get("artifact_hashes") != hashes
+            or transition.get("artifact_revision")
+            != revisions.get("plan", revisions.get("design"))
+            or transition.get("artifact_hashes") != hashes
+            or transition.get("actor") != expected_owner
+            or package.get("reviewer") != expected_owner
+            or package.get("role_owners") != roles
+            or package.get("required_checks") != list(config["pre_merge"]["required"])
+            or package.get("project_high_risk")
+            != sorted(set(config["merge"]["require_human_approval"]))
+            or Path(str(package.get("project_config", ""))).resolve() != config_path
+            or package.get("project_config_sha256") != config_hash
+            or package.get("blocking_findings") != []
+            or not _package_files_match(root, approvals)
+            or not _package_files_match(root, package_evidence)
+        ):
+            continue
+        if gate == "design" and "product" not in approvals:
+            continue
+        if gate in {"batch", "integration"}:
+            if package.get("implementer") == package.get("reviewer"):
+                continue
+            if set(package_evidence) != set(config["pre_merge"]["required"]):
+                continue
+        high_risk = set(package.get("risks") or []) & set(
+            config["merge"]["require_human_approval"]
+        )
+        if gate == "integration" and high_risk and "human" not in approvals:
+            continue
+        return True
+    return False
+
+
 def _result(task_type, root, change_id, current_state, target_state, **extra):
     result = {
         "task_type": task_type,
@@ -232,13 +328,102 @@ def _completed_batches(root, progress_path):
     if not progress_path.is_file():
         return []
     completed = []
-    pattern = re.compile(
-        r"(?:Task|Batch) (B-[A-Z0-9-]+): complete \(commit ([0-9a-f]+), review clean\)"
-    )
-    for batch_id, commit in pattern.findall(progress_path.read_text(encoding="utf-8")):
-        if _commit_exists(root, commit):
-            completed.append(batch_id)
+    change_id = progress_path.parent.name
+    for line in progress_path.read_text(encoding="utf-8").splitlines():
+        if not line.startswith("batch-complete "):
+            continue
+        try:
+            record = json.loads(line.removeprefix("batch-complete "))
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(record, dict):
+            continue
+        batch_id = record.get("batch_id")
+        commit = record.get("commit")
+        review = record.get("review_package")
+        if (
+            not isinstance(batch_id, str)
+            or not re.fullmatch(r"B-[A-Z0-9-]+", batch_id)
+            or not _commit_exists(root, commit)
+            or not isinstance(review, dict)
+        ):
+            continue
+        review_path = (root / str(review.get("path", ""))).resolve()
+        try:
+            review_path.relative_to(root)
+        except ValueError:
+            continue
+        if (
+            not review_path.is_file()
+            or hashlib.sha256(review_path.read_bytes()).hexdigest() != review.get("sha256")
+        ):
+            continue
+        try:
+            package = json.loads(review_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        config = _effective_config(root)
+        expected_owner = config["review"]["batch_gate"]["owner"]
+        if (
+            not isinstance(package, dict)
+            or package.get("gate") != "batch"
+            or package.get("status") != "gate_passed"
+            or package.get("change_id") != change_id
+            or package.get("current_commit") != commit
+            or package.get("reviewer") != expected_owner
+            or package.get("implementer") == expected_owner
+            or package.get("blocking_findings") != []
+            or package.get("required_checks") != list(config["pre_merge"]["required"])
+            or set(package.get("evidence") or {}) != set(config["pre_merge"]["required"])
+            or not _package_files_match(root, package.get("evidence"))
+        ):
+            continue
+        completed.append(batch_id)
     return completed
+
+
+def record_batch_completion(project_root, change_id, batch_id, review_package):
+    root = Path(project_root).resolve()
+    _validate_change_id(change_id)
+    if not isinstance(batch_id, str) or not re.fullmatch(r"B-[A-Z0-9-]+", batch_id):
+        raise RoutePhaseError("batch_id must match B-[A-Z0-9-]+")
+    package_path = Path(review_package)
+    package_path = (
+        package_path.resolve()
+        if package_path.is_absolute()
+        else (root / package_path).resolve()
+    )
+    try:
+        relative = package_path.relative_to(root)
+    except ValueError as error:
+        raise RoutePhaseError("review package must be inside project root") from error
+    if not package_path.is_file():
+        raise RoutePhaseError("review package path does not exist")
+    try:
+        package = json.loads(package_path.read_text(encoding="utf-8"))
+        validate_review_package(package, root)
+    except (OSError, json.JSONDecodeError, ReviewPackageError) as error:
+        raise RoutePhaseError("batch review package is invalid") from error
+    head = _head_commit(root)
+    if (
+        package.get("gate") != "batch"
+        or package.get("change_id") != change_id
+        or package.get("current_commit") != head
+    ):
+        raise RoutePhaseError("batch review package does not match current Batch")
+    path = root / ".spec-harness/runs" / change_id / "progress.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    record = {
+        "batch_id": batch_id,
+        "commit": head,
+        "review_package": {
+            "path": str(relative),
+            "sha256": hashlib.sha256(package_path.read_bytes()).hexdigest(),
+        },
+    }
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(f"batch-complete {json.dumps(record, sort_keys=True)}\n")
+    return path
 
 
 def record_transition(
@@ -330,6 +515,7 @@ def record_transition(
         "task_type": task_type,
         "actor": actor,
         "artifact_revision": artifact_revision,
+        "artifact_hashes": artifact_hashes,
         "commit": head,
         "evidence": normalized_evidence,
     }
@@ -501,6 +687,9 @@ def main():
     parser.add_argument("--project-root", required=True)
     parser.add_argument("--change-id", required=True)
     parser.add_argument("--record", action="store_true")
+    parser.add_argument("--record-batch", action="store_true")
+    parser.add_argument("--batch-id")
+    parser.add_argument("--review-package")
     parser.add_argument("--from-state")
     parser.add_argument("--to-state")
     parser.add_argument("--task-type")
@@ -509,7 +698,23 @@ def main():
     parser.add_argument("--evidence", action="append", default=[])
     args = parser.parse_args()
     try:
-        if args.record:
+        if args.record and args.record_batch:
+            parser.error("--record and --record-batch are mutually exclusive")
+        if args.record_batch:
+            if not args.batch_id or not args.review_package:
+                parser.error("--record-batch requires --batch-id and --review-package")
+            record_batch_completion(
+                args.project_root,
+                args.change_id,
+                args.batch_id,
+                args.review_package,
+            )
+            result = {
+                "change_id": args.change_id,
+                "recorded_batch": args.batch_id,
+                "review_package": str(Path(args.review_package).resolve()),
+            }
+        elif args.record:
             required = {
                 "--from-state": args.from_state,
                 "--to-state": args.to_state,

@@ -60,6 +60,8 @@ Review input must provide the configured Change Packet `implement-design.md` and
 
 A completed package has `status: gate_passed`. Before a lifecycle transition trusts it, Ink-Harness rebuilds the package from its recorded paths and current repository state and requires exact equality, including required checks, owners, approvals, artifact hashes, evidence hashes, risks, and blocking findings.
 
+Risk categories come from the committed Design frontmatter. Review input must match that list exactly; an empty or reduced caller list cannot waive Design-declared risk or human approval.
+
 Approval paths must point to YAML records with:
 
 - `decision: approved`

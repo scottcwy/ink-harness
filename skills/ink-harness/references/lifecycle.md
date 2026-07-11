@@ -78,8 +78,9 @@ On resume:
 2. Read Design and Plan revisions.
 3. Read Git branches, commits, and pull-request state when available.
 4. Read the progress ledger.
-5. Treat ledger entries as complete only when their commits are ancestors of current HEAD and their evidence hashes still match.
-6. Resume at the first incomplete or contradicted state.
+5. Treat transition entries as valid only when their Gate package, actor, artifact revision, artifact hashes, policy, and evidence still match. A Design amendment invalidates the prior Design Gate.
+6. Treat `batch-complete` entries as complete only when their commits are ancestors of current HEAD and their Batch Gate package and command evidence hashes still match.
+7. Resume at the first incomplete or contradicted state.
 
 Conversation summaries and agent memory are hints, not durable state.
 

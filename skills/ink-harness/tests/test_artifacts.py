@@ -447,6 +447,32 @@ Not started.
             self.plan_module.validate_plan(plan, design),
         )
 
+    def test_plan_requires_explicit_file_ownership(self):
+        design = self.root / "implement-design.md"
+        plan = self.root / "implement-plan.md"
+        design.write_text(design_text(), encoding="utf-8")
+        plan.write_text(
+            plan_text().replace("files: [src/sample.ts]", "files: []"),
+            encoding="utf-8",
+        )
+        self.assertIn(
+            "Batch B-01: files must contain at least one project-relative path",
+            self.plan_module.validate_plan(plan, design),
+        )
+
+    def test_plan_rejects_file_path_outside_project(self):
+        design = self.root / "implement-design.md"
+        plan = self.root / "implement-plan.md"
+        design.write_text(design_text(), encoding="utf-8")
+        plan.write_text(
+            plan_text().replace("files: [src/sample.ts]", "files: [../outside.ts]"),
+            encoding="utf-8",
+        )
+        self.assertIn(
+            "Batch B-01: files must be project-relative paths",
+            self.plan_module.validate_plan(plan, design),
+        )
+
     def test_merged_plan_requires_merge_evidence(self):
         self.assertIsNotNone(self.plan_module, "validate_plan.py must exist")
         design = self.root / "implement-design.md"
