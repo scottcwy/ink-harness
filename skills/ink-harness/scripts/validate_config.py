@@ -48,9 +48,24 @@ def validate_project_config(data, project_root, base_config=None):
     if not isinstance(data, dict):
         return ["configuration: expected mapping"]
 
+    local_errors = []
+    if base_config is not None:
+        for key in data:
+            if key != "worktrees":
+                local_errors.append(f"{key}: local override supports only worktrees.directory")
+        worktrees_override = data.get("worktrees", {})
+        if not isinstance(worktrees_override, dict):
+            local_errors.append("worktrees: local override must be a mapping")
+        else:
+            for key in worktrees_override:
+                if key != "directory":
+                    local_errors.append(
+                        f"worktrees.{key}: local override supports only worktrees.directory"
+                    )
     candidate = deep_merge(base_config, data) if base_config is not None else data
     schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
-    errors = secret_key_errors(candidate)
+    errors = list(local_errors)
+    errors.extend(secret_key_errors(candidate))
     errors.extend(secret_value_errors(candidate))
     errors.extend(validate_schema(candidate, schema))
 

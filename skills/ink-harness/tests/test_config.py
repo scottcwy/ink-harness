@@ -151,6 +151,22 @@ class ProjectConfigValidationTests(unittest.TestCase):
         override = {"worktrees": {"directory": ".local-worktrees"}}
         self.assertEqual([], self.validate(override, base_config=base))
 
+    def test_rejects_local_override_of_review_policy(self):
+        base = valid_config()
+        override = {"review": {"batch_gate": {"owner": "local-agent"}}}
+        self.assertIn(
+            "review: local override supports only worktrees.directory",
+            self.validate(override, base_config=base),
+        )
+
+    def test_rejects_local_override_of_pre_merge_policy(self):
+        base = valid_config()
+        override = {"pre_merge": {"required": ["safety_scan"]}}
+        self.assertIn(
+            "pre_merge: local override supports only worktrees.directory",
+            self.validate(override, base_config=base),
+        )
+
     def test_rejects_secret_shaped_keys(self):
         config = valid_config()
         config["project"]["api_key"] = "not-a-real-key"
