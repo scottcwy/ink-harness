@@ -1,6 +1,6 @@
 {
   "name": "ink-harness",
-  "version": "0.1.0+codex.20260711144504",
+  "version": "0.1.0+codex.20260711170215",
   "description": "A reusable spec-driven multi-agent engineering harness for Codex.",
   "author": {
     "name": "Personal"

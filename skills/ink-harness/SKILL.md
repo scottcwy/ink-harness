@@ -132,6 +132,8 @@ python3 <skill-root>/scripts/validate_plan.py \
 
 Use one worktree, branch, and Implementation Agent per Mergeable Batch. The Implementation Agent cannot approve its own work.
 
+Codex-OpenCode is an optional external Implementation Agent protocol, never a default. Use it only when the user explicitly assigns a named Batch to `Codex-OpenCode`, `codex-opencode`, `$codex-opencode`, or OpenCode delegation. That authorization covers only the named Batch and expires when it completes, fails, or is stopped. Load the installed `codex-opencode` Skill and its `references/ink-harness-adapter.md`; do not duplicate or weaken its worktree, commit, review, or integration contract. Merely entering `execute`, requesting multiple agents, or asking Ink-Harness to run Batches does not authorize OpenCode.
+
 Parallel dispatch is allowed only when every concurrent pair has:
 
 - no logical dependency

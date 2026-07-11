@@ -36,6 +36,14 @@ Must not:
 - modify unrelated files
 - dispatch another implementation agent without Tech Lead authorization
 
+### Optional Codex-OpenCode Implementation Agent
+
+Codex-OpenCode may fill the Implementation Agent role for one named Batch only when the user explicitly authorizes that Batch. Ink-Harness must never select or activate it implicitly.
+
+Codex Tech Lead creates and owns the dedicated worktree and feature branch. OpenCode implements, verifies, preserves raw evidence, and creates coherent commits there. It cannot dispatch internal implementation subagents, approve the Batch, push, merge, rebase, target `main`, edit frozen Design or Plan artifacts, or write Harness gate and progress records.
+
+Codex validates the complete commit series and returns substantive findings to the same worktree for a new repair commit. Accepted commits integrate only into the current Codex feature branch or Ink-Harness integration branch. The independent Code Review Agent still owns Batch Gate, and the Tech Lead still owns Integration Gate and any later user-authorized main-branch integration.
+
 ## Code Review Agent
 
 Owns only Batch Gate.
