@@ -1,0 +1,32 @@
+{
+  "name": "ink-harness",
+  "version": "0.1.0",
+  "description": "A reusable spec-driven multi-agent engineering harness for Codex.",
+  "author": {
+    "name": "Personal"
+  },
+  "license": "UNLICENSED",
+  "keywords": [
+    "spec",
+    "workflow",
+    "review",
+    "multi-agent"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Ink-Harness",
+    "shortDescription": "Spec-driven multi-agent engineering harness",
+    "longDescription": "Turn product intent into frozen implementation designs, mergeable batches, evidence-backed reviews, and controlled merges.",
+    "developerName": "Personal",
+    "category": "Productivity",
+    "capabilities": [
+      "Interactive",
+      "Write"
+    ],
+    "defaultPrompt": [
+      "Initialize Ink-Harness for this repository.",
+      "Design and plan this change with Ink-Harness.",
+      "Resume the current Ink-Harness change."
+    ]
+  }
+}

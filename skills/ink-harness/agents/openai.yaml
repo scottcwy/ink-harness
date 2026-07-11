@@ -1,0 +1,4 @@
+interface:
+  display_name: "Ink-Harness"
+  short_description: "Spec-driven multi-agent engineering harness"
+  default_prompt: "Use Ink-Harness to design, plan, execute, and review this change."
