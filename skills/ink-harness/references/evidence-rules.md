@@ -23,6 +23,9 @@ Each evidence record includes:
 - exit status
 - raw output path
 - scope covered
+- exit status equal to zero
+
+The evidence path must exist when the review package is built. Evidence recorded for another commit, a missing file, a nonzero exit status, or a caller-invented check list blocks the gate.
 
 ## Pre-Merge Gate
 

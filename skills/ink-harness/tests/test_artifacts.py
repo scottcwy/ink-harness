@@ -18,8 +18,10 @@ def load_module(name):
     return module
 
 
-def design_text(status="frozen", revision=2, approved=True):
+def design_text(status="frozen", revision=2, approved=True, second_criterion=False):
     approval = "approved_at: 2026-07-11\napproved_by: human" if approved else "approved_at: null\napproved_by: null"
+    extra_criterion = "- `AC-02`: Second observable result.\n" if second_criterion else ""
+    extra_matrix = "| AC-02 | required | skipped | skipped | Pure behavior. |\n" if second_criterion else ""
     return f"""---
 status: {status}
 revision: {revision}
@@ -44,11 +46,11 @@ Preserved behavior.
 Implementation boundary.
 ## Acceptance Criteria
 - `AC-01`: Observable result.
-## Verification Matrix
+{extra_criterion}## Verification Matrix
 | Acceptance Criterion | Unit | API/Integration | E2E | Reason |
 | --- | --- | --- | --- | --- |
 | AC-01 | required | skipped | skipped | Pure behavior. |
-## Rollout And Rollback
+{extra_matrix}## Rollout And Rollback
 Revert PR.
 ## Amendments
 No amendments.
@@ -67,6 +69,20 @@ Frozen design revision {design_revision}.
 ## Dependency Graph
 B-01 has no dependencies.
 ## Batch B-01
+```yaml batch-metadata
+id: B-01
+parallel_group: null
+depends_on: []
+files: [src/sample.ts]
+interfaces: [Sample.run]
+schema_changes: []
+schema_dependencies: []
+config_changes: []
+config_dependencies: []
+acceptance_criteria: [{acceptance_id}]
+order_independent: true
+execution: {{}}
+```
 ### Goal
 Deliver the result.
 ### Acceptance Criteria
@@ -115,6 +131,44 @@ class ArtifactValidationTests(unittest.TestCase):
         self.assertIn("revision: frozen design requires a positive revision", errors)
         self.assertIn("approval: frozen design requires approved_at and approved_by", errors)
 
+    def test_design_rejects_invalid_approval_actor(self):
+        self.assertIsNotNone(self.design_module, "validate_design.py must exist")
+        path = self.root / "implement-design.md"
+        text = design_text().replace("approved_by: human", "approved_by: true")
+        path.write_text(text, encoding="utf-8")
+        self.assertIn(
+            "approved_by: expected non-empty string",
+            self.design_module.validate_design(path),
+        )
+
+    def test_design_resolves_context_manifest_sources(self):
+        self.assertIsNotNone(self.design_module, "validate_design.py must exist")
+        path = self.root / "docs/changes/sample/implement-design.md"
+        path.parent.mkdir(parents=True)
+        path.write_text(design_text(), encoding="utf-8")
+        self.assertIn(
+            "Context Manifest: missing docs/product/PRODUCT.md",
+            self.design_module.validate_design(path, project_root=self.root),
+        )
+
+    def test_design_rejects_invalid_verification_decision(self):
+        self.assertIsNotNone(self.design_module, "validate_design.py must exist")
+        path = self.root / "implement-design.md"
+        path.write_text(
+            design_text().replace("| AC-01 | required | skipped | skipped |", "| AC-01 | maybe | skipped | skipped |"),
+            encoding="utf-8",
+        )
+        self.assertIn(
+            "Verification Matrix AC-01: Unit decision must be required, skipped, or not_applicable",
+            self.design_module.validate_design(path),
+        )
+
+    def test_design_rejects_unresolved_example_tokens(self):
+        self.assertIsNotNone(self.design_module, "validate_design.py must exist")
+        path = self.root / "implement-design.md"
+        path.write_text(design_text().replace("sample-change", "example-change"), encoding="utf-8")
+        self.assertIn("artifact: unresolved example token", self.design_module.validate_design(path))
+
     def test_plan_links_exact_design_revision(self):
         self.assertIsNotNone(self.plan_module, "validate_plan.py must exist")
         design = self.root / "implement-design.md"
@@ -134,6 +188,107 @@ class ArtifactValidationTests(unittest.TestCase):
         plan.write_text(plan_text(acceptance_id="AC-99"), encoding="utf-8")
         self.assertIn(
             "Batch B-01: unknown acceptance criterion AC-99",
+            self.plan_module.validate_plan(plan, design),
+        )
+
+    def test_plan_requires_complete_design_acceptance_coverage(self):
+        self.assertIsNotNone(self.plan_module, "validate_plan.py must exist")
+        design = self.root / "implement-design.md"
+        plan = self.root / "implement-plan.md"
+        design.write_text(design_text(second_criterion=True), encoding="utf-8")
+        plan.write_text(plan_text(), encoding="utf-8")
+        self.assertIn(
+            "Acceptance Criteria: no Batch covers AC-02",
+            self.plan_module.validate_plan(plan, design),
+        )
+
+    def test_real_plan_rejects_parallel_batches_with_shared_interface(self):
+        self.assertIsNotNone(self.plan_module, "validate_plan.py must exist")
+        design = self.root / "implement-design.md"
+        plan = self.root / "implement-plan.md"
+        design.write_text(design_text(), encoding="utf-8")
+        second_batch = """
+## Batch B-02
+```yaml batch-metadata
+id: B-02
+parallel_group: G-01
+depends_on: []
+files: [src/other.ts]
+interfaces: [Sample.run]
+schema_changes: []
+schema_dependencies: []
+config_changes: []
+config_dependencies: []
+acceptance_criteria: [AC-01]
+order_independent: true
+execution: {}
+```
+### Goal
+Second result.
+### Acceptance Criteria
+- `AC-01`
+### Files And Boundaries
+- `src/other.ts`
+### Interfaces
+- `Sample.run()`
+### Verification
+- `rtk test`
+### Documentation Impact
+No semantic impact.
+### Risk And Rollback
+Revert PR.
+### Execution Record
+Not started.
+"""
+        first = plan_text().replace("parallel_group: null", "parallel_group: G-01")
+        plan.write_text(first.replace("## Final Integration Gate", second_batch + "\n## Final Integration Gate"), encoding="utf-8")
+        self.assertIn(
+            "B-01/B-02: shared public interfaces Sample.run",
+            self.plan_module.validate_plan(plan, design),
+        )
+
+    def test_verified_plan_requires_execution_evidence(self):
+        self.assertIsNotNone(self.plan_module, "validate_plan.py must exist")
+        design = self.root / "implement-design.md"
+        plan = self.root / "implement-plan.md"
+        design.write_text(design_text(), encoding="utf-8")
+        plan.write_text(plan_text().replace("status: planned", "status: verified"), encoding="utf-8")
+        self.assertIn(
+            "Batch B-01: verified plan requires PR, commit, review, and CI evidence",
+            self.plan_module.validate_plan(plan, design),
+        )
+
+    def test_plan_rejects_duplicate_batch_ids(self):
+        self.assertIsNotNone(self.plan_module, "validate_plan.py must exist")
+        design = self.root / "implement-design.md"
+        plan = self.root / "implement-plan.md"
+        design.write_text(design_text(), encoding="utf-8")
+        original = plan_text()
+        batch_chunk = "## Batch B-01" + original.split("## Batch B-01", 1)[1].split(
+            "## Final Integration Gate", 1
+        )[0]
+        duplicate = original.replace(
+            "## Final Integration Gate",
+            batch_chunk + "\n## Final Integration Gate",
+        )
+        plan.write_text(duplicate, encoding="utf-8")
+        self.assertIn(
+            "batches: duplicate Batch ID B-01",
+            self.plan_module.validate_plan(plan, design),
+        )
+
+    def test_merged_plan_requires_merge_evidence(self):
+        self.assertIsNotNone(self.plan_module, "validate_plan.py must exist")
+        design = self.root / "implement-design.md"
+        plan = self.root / "implement-plan.md"
+        design.write_text(design_text(), encoding="utf-8")
+        merged = plan_text().replace("status: planned", "status: merged").replace(
+            "execution: {}",
+            "execution: {pr: pr-1, commit: abc1234, review: approved, ci: passed}",
+        )
+        plan.write_text(merged, encoding="utf-8")
+        self.assertIn(
+            "Batch B-01: merged plan requires merge_commit and merged_at evidence",
             self.plan_module.validate_plan(plan, design),
         )
 

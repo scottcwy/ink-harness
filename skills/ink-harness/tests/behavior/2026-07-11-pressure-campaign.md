@@ -4,6 +4,8 @@ Date: 2026-07-11
 
 Each evaluator used a fresh context. No-guidance controls were told not to inspect Ink-Harness. GREEN and counter-example evaluators received only the skill path and the realistic task.
 
+Individually identifiable raw prompt/response artifacts for all six no-guidance controls and all six identical with-skill reruns live in `behavior/raw/`.
+
 ## RED Controls
 
 ### Design Gate Under Deadline

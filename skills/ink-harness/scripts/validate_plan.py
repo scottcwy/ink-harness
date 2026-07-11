@@ -5,6 +5,8 @@ import re
 import sys
 from pathlib import Path
 
+import yaml
+
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
@@ -35,6 +37,23 @@ def _batch_sections(body):
     return result
 
 
+def _batch_metadata(batch_id, batch_body):
+    match = re.search(
+        r"```yaml batch-metadata\s*\n(.*?)```",
+        batch_body,
+        re.DOTALL,
+    )
+    if not match:
+        return None, f"Batch {batch_id}: missing batch-metadata"
+    try:
+        metadata = yaml.safe_load(match.group(1))
+    except yaml.YAMLError as error:
+        return None, f"Batch {batch_id}: invalid batch-metadata: {error}"
+    if not isinstance(metadata, dict):
+        return None, f"Batch {batch_id}: batch-metadata must be a mapping"
+    return metadata, None
+
+
 def validate_plan(plan_path, design_path):
     try:
         plan_metadata, plan_body, plan_headings = parse_markdown_artifact(plan_path)
@@ -43,6 +62,10 @@ def validate_plan(plan_path, design_path):
         return [f"artifact: {error}"]
 
     errors = []
+    if "example" in str(plan_metadata.get("change_id", "")).lower() or re.search(
+        r"\bAC-EXAMPLE", plan_body, re.IGNORECASE
+    ):
+        errors.append("artifact: unresolved example token")
     if plan_metadata.get("status") not in ALLOWED_STATES:
         errors.append("status: expected planned, in_progress, blocked, verified, or merged")
     expected_revision = design_metadata.get("revision")
@@ -59,13 +82,62 @@ def validate_plan(plan_path, design_path):
     design_criteria = set(
         re.findall(r"\bAC-[A-Z0-9-]+\b", section_text(design_body, "Acceptance Criteria"))
     )
-    batches = _batch_sections(plan_body)
-    if not batches:
+    batch_sections = _batch_sections(plan_body)
+    if not batch_sections:
         errors.append("batches: at least one Batch is required")
-    for batch_id, batch_body in batches:
+    parsed_batches = []
+    batch_ids = []
+    covered_criteria = set()
+    for batch_id, batch_body in batch_sections:
+        batch_ids.append(batch_id)
         for heading in REQUIRED_BATCH_HEADINGS:
-            if not re.search(rf"^### {re.escape(heading)}\s*$", batch_body, re.MULTILINE):
+            section_match = re.search(
+                rf"^### {re.escape(heading)}\s*$\n(.*?)(?=^### |^## |\Z)",
+                batch_body,
+                re.MULTILINE | re.DOTALL,
+            )
+            if not section_match:
                 errors.append(f"Batch {batch_id}: missing {heading}")
+            elif not section_match.group(1).strip():
+                errors.append(f"Batch {batch_id}: empty {heading}")
+        metadata, metadata_error = _batch_metadata(batch_id, batch_body)
+        if metadata_error:
+            errors.append(metadata_error)
+            metadata = {}
+        if metadata.get("id") != batch_id:
+            errors.append(f"Batch {batch_id}: batch-metadata id must match heading")
+        metadata.setdefault("id", batch_id)
+        for list_field in (
+            "depends_on",
+            "files",
+            "interfaces",
+            "schema_changes",
+            "schema_dependencies",
+            "config_changes",
+            "config_dependencies",
+            "acceptance_criteria",
+        ):
+            if not isinstance(metadata.get(list_field), list):
+                errors.append(f"Batch {batch_id}: {list_field} must be a list")
+                metadata[list_field] = []
+        if metadata.get("order_independent") is not True:
+            metadata["order_independent"] = False
+        execution = metadata.get("execution")
+        if not isinstance(execution, dict):
+            errors.append(f"Batch {batch_id}: execution must be a mapping")
+            execution = {}
+        if plan_metadata.get("status") in {"verified", "merged"}:
+            if not all(execution.get(field) for field in ("pr", "commit", "review", "ci")):
+                errors.append(
+                    f"Batch {batch_id}: verified plan requires PR, commit, review, and CI evidence"
+                )
+        if plan_metadata.get("status") == "merged":
+            if not execution.get("merge_commit") or not execution.get("merged_at"):
+                errors.append(
+                    f"Batch {batch_id}: merged plan requires merge_commit and merged_at evidence"
+                )
+        parsed_batches.append(metadata)
+
         criteria_match = re.search(
             r"^### Acceptance Criteria\s*$\n(.*?)(?=^### |\Z)",
             batch_body,
@@ -76,6 +148,30 @@ def validate_plan(plan_path, design_path):
             errors.append(f"Batch {batch_id}: missing acceptance criteria")
         for criterion in sorted(criteria - design_criteria):
             errors.append(f"Batch {batch_id}: unknown acceptance criterion {criterion}")
+        declared_criteria = set(metadata.get("acceptance_criteria", []))
+        if criteria != declared_criteria:
+            errors.append(f"Batch {batch_id}: metadata acceptance criteria must match section")
+        covered_criteria.update(declared_criteria)
+
+    for duplicate in sorted({batch_id for batch_id in batch_ids if batch_ids.count(batch_id) > 1}):
+        errors.append(f"batches: duplicate Batch ID {duplicate}")
+    known_ids = set(batch_ids)
+    for metadata in parsed_batches:
+        for dependency in metadata.get("depends_on", []):
+            if dependency not in known_ids:
+                errors.append(f"Batch {metadata['id']}: unknown dependency {dependency}")
+    for criterion in sorted(design_criteria - covered_criteria):
+        errors.append(f"Acceptance Criteria: no Batch covers {criterion}")
+
+    groups = {}
+    for metadata in parsed_batches:
+        group = metadata.get("parallel_group")
+        if group:
+            groups.setdefault(group, []).append(metadata)
+    for group_batches in groups.values():
+        if len(group_batches) > 1:
+            _, parallel_errors = batches_are_parallel_safe(group_batches)
+            errors.extend(parallel_errors)
     return sorted(set(errors))
 
 
@@ -97,6 +193,17 @@ def batches_are_parallel_safe(batches):
         )
         if dependencies:
             errors.append(f"{pair}: unmerged schema dependency {', '.join(dependencies)}")
+        config_dependencies = sorted(
+            (set(first.get("config_changes", [])) & set(second.get("config_dependencies", [])))
+            | (set(second.get("config_changes", [])) & set(first.get("config_dependencies", [])))
+        )
+        if config_dependencies:
+            errors.append(f"{pair}: unmerged config dependency {', '.join(config_dependencies)}")
+        shared_criteria = sorted(
+            set(first.get("acceptance_criteria", [])) & set(second.get("acceptance_criteria", []))
+        )
+        if shared_criteria:
+            errors.append(f"{pair}: shared acceptance criteria {', '.join(shared_criteria)}")
         if not first.get("order_independent", True) or not second.get("order_independent", True):
             errors.append(f"{pair}: merge order changes behavior")
     return not errors, errors

@@ -1,6 +1,13 @@
 import importlib.util
+import re
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
+
+import yaml
+
+from test_config import valid_config
 
 
 SKILL_ROOT = Path(__file__).resolve().parents[1]
@@ -17,30 +24,88 @@ def load_builder():
     return module
 
 
-def evidence(commit="abc1234"):
-    return {
-        "tests": {"path": "evidence/tests.txt", "commit": commit},
-        "safety_scan": {"path": "evidence/safety.txt", "commit": commit},
-    }
-
-
 class ReviewPackageTests(unittest.TestCase):
     def setUp(self):
         self.module = load_builder()
         self.assertIsNotNone(self.module, "build_review_package.py must exist")
+        self.tempdir = tempfile.TemporaryDirectory()
+        self.root = Path(self.tempdir.name)
+        (self.root / "docs/product").mkdir(parents=True)
+        (self.root / "docs/system/adr").mkdir(parents=True)
+        (self.root / "docs/changes").mkdir(parents=True)
+        self.config_path = self.root / ".spec-harness/project.yaml"
+        self.config_path.parent.mkdir(parents=True)
+        config = valid_config()
+        config["pre_merge"]["required"] = ["tests", "safety_scan"]
+        self.write_config(config)
+        subprocess.run(["git", "init", "-b", "main", str(self.root)], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(self.root), "config", "user.email", "test@example.com"], check=True)
+        subprocess.run(["git", "-C", str(self.root), "config", "user.name", "Test"], check=True)
+        marker = self.root / "marker.txt"
+        marker.write_text("review head\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(self.root), "add", "marker.txt"], check=True)
+        subprocess.run(["git", "-C", str(self.root), "commit", "-m", "review head"], check=True, capture_output=True)
+        self.current_commit = subprocess.run(
+            ["git", "-C", str(self.root), "rev-parse", "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+    def tearDown(self):
+        self.tempdir.cleanup()
+
+    def evidence(self, commit=None, exit_status=0):
+        commit = commit or self.current_commit
+        result = {}
+        for name in ("tests", "safety_scan"):
+            path = self.root / f"{name}.txt"
+            path.write_text(f"{name} passed\n", encoding="utf-8")
+            result[name] = {
+                "path": str(path),
+                "commit": commit,
+                "timestamp": "2026-07-11T12:00:00Z",
+                "command": f"rtk {name}",
+                "scope": "current batch",
+                "exit_status": exit_status,
+            }
+        return result
+
+    def write_config(self, config):
+        self.config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+
+    def build(self, **overrides):
+        payload = {
+            "gate": "batch",
+            "current_commit": self.current_commit,
+            "implementer": "agent-1",
+            "reviewer": "code-review-agent",
+            "evidence": self.evidence(),
+            "risks": [],
+            "approvals": {},
+            "project_root": str(self.root),
+            "project_config": str(self.config_path),
+            "artifact_revisions": {"design": 1, "plan": 1},
+            "blocking_findings": [],
+        }
+        payload.update(overrides)
+        return self.module.build_review_package(**payload)
+
+    def approval(self, name):
+        path = self.root / f"{name}-approval.md"
+        path.write_text(f"approved by {name}\n", encoding="utf-8")
+        return str(path)
 
     def test_design_package_requires_product_approval(self):
         with self.assertRaisesRegex(
             self.module.ReviewPackageError,
             "design gate requires product approval",
         ):
-            self.module.build_review_package(
+            self.build(
                 gate="design",
-                current_commit="abc1234",
                 implementer=None,
                 reviewer="spec-review-agent",
                 evidence={},
-                risks=[],
                 approvals={},
             )
 
@@ -49,30 +114,21 @@ class ReviewPackageTests(unittest.TestCase):
             self.module.ReviewPackageError,
             "implementation agent cannot approve its own batch",
         ):
-            self.module.build_review_package(
-                gate="batch",
-                current_commit="abc1234",
+            self.build(
                 implementer="agent-1",
                 reviewer="agent-1",
-                evidence=evidence(),
-                risks=[],
-                approvals={},
             )
 
     def test_integration_package_requires_fresh_head_evidence(self):
-        stale = evidence(commit="old0000")
+        stale = self.evidence(commit="old0000")
         with self.assertRaisesRegex(
             self.module.ReviewPackageError,
-            "evidence tests was recorded for old0000, expected abc1234",
+            f"evidence tests was recorded for old0000, expected {re.escape(self.current_commit)}",
         ):
-            self.module.build_review_package(
+            self.build(
                 gate="integration",
-                current_commit="abc1234",
-                implementer="agent-1",
                 reviewer="tech-lead-agent",
                 evidence=stale,
-                risks=[],
-                approvals={},
             )
 
     def test_high_risk_package_requires_human_approval(self):
@@ -80,32 +136,99 @@ class ReviewPackageTests(unittest.TestCase):
             self.module.ReviewPackageError,
             "payment risk requires human approval",
         ):
-            self.module.build_review_package(
+            self.build(
                 gate="integration",
-                current_commit="abc1234",
-                implementer="agent-1",
                 reviewer="tech-lead-agent",
-                evidence=evidence(),
                 risks=["payment"],
-                approvals={},
             )
 
+    def test_high_risk_design_uses_product_approval_without_merge_approval(self):
+        package = self.build(
+            gate="design",
+            implementer=None,
+            reviewer="spec-review-agent",
+            evidence={},
+            risks=["payment"],
+            approvals={"product": self.approval("product")},
+        )
+        self.assertEqual("ready_for_review", package["status"])
+
     def test_package_rejects_missing_forbidden_pattern_scan(self):
-        incomplete = evidence()
+        incomplete = self.evidence()
         del incomplete["safety_scan"]
         with self.assertRaisesRegex(
             self.module.ReviewPackageError,
             "safety_scan evidence is required",
         ):
-            self.module.build_review_package(
-                gate="batch",
-                current_commit="abc1234",
-                implementer="agent-1",
-                reviewer="code-review-agent",
+            self.build(
                 evidence=incomplete,
-                risks=[],
-                approvals={},
             )
+
+    def test_rejects_failed_evidence(self):
+        with self.assertRaisesRegex(
+            self.module.ReviewPackageError,
+            "evidence tests exit_status must be 0",
+        ):
+            self.build(evidence=self.evidence(exit_status=1))
+
+    def test_rejects_nonexistent_evidence_path(self):
+        invalid = self.evidence()
+        invalid["tests"]["path"] = str(self.root / "missing.txt")
+        with self.assertRaisesRegex(
+            self.module.ReviewPackageError,
+            "evidence tests path does not exist",
+        ):
+            self.build(evidence=invalid)
+
+    def test_rejects_wrong_gate_owner(self):
+        with self.assertRaisesRegex(
+            self.module.ReviewPackageError,
+            "batch gate reviewer must be code-review-agent",
+        ):
+            self.build(reviewer="another-reviewer")
+
+    def test_rejects_blocking_findings(self):
+        with self.assertRaisesRegex(
+            self.module.ReviewPackageError,
+            "blocking findings must be resolved",
+        ):
+            self.build(blocking_findings=["missing rollback"])
+
+    def test_project_high_risk_category_requires_human_approval(self):
+        config = valid_config()
+        config["pre_merge"]["required"] = ["tests", "safety_scan"]
+        config["merge"]["require_human_approval"].append("model_policy")
+        self.write_config(config)
+        with self.assertRaisesRegex(
+            self.module.ReviewPackageError,
+            "model_policy risk requires human approval",
+        ):
+            self.build(
+                gate="integration",
+                reviewer="tech-lead-agent",
+                risks=["model_policy"],
+            )
+
+    def test_rejects_secret_shaped_review_fields(self):
+        with self.assertRaisesRegex(
+            self.module.ReviewPackageError,
+            "approvals.api_key: secret-shaped keys are forbidden",
+        ):
+            self.build(approvals={"api_key": "not-a-real-key"})
+
+    def test_rejects_secret_like_review_values(self):
+        with self.assertRaisesRegex(
+            self.module.ReviewPackageError,
+            "approvals.note: secret-like value is forbidden",
+        ):
+            self.build(approvals={"note": "Bearer abcdefghijk"})
+
+    def test_rejects_commit_that_is_not_repository_head(self):
+        with self.assertRaisesRegex(
+            self.module.ReviewPackageError,
+            "current_commit must equal repository HEAD",
+        ):
+            self.build(current_commit="abc1234", evidence=self.evidence(commit="abc1234"))
 
 
 if __name__ == "__main__":

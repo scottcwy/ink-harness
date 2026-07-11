@@ -159,6 +159,14 @@ class ProjectConfigValidationTests(unittest.TestCase):
             self.validate(config),
         )
 
+    def test_rejects_secret_like_values(self):
+        config = valid_config()
+        config["commands"]["install"] = "curl -H 'Authorization: Bearer abcdefghijk'"
+        self.assertIn(
+            "commands.install: secret-like value is forbidden",
+            self.validate(config),
+        )
+
     def test_rejects_missing_document_parent(self):
         config = valid_config()
         config["documents"]["product"] = "missing/PRODUCT.md"
@@ -166,6 +174,45 @@ class ProjectConfigValidationTests(unittest.TestCase):
             "documents.product: parent directory does not exist",
             self.validate(config),
         )
+
+    def test_rejects_wrong_section_type(self):
+        config = valid_config()
+        config["commands"] = "skip checks"
+        self.assertIn("commands: expected object", self.validate(config))
+
+    def test_rejects_disabled_batch_protection(self):
+        config = valid_config()
+        config["batches"]["independently_mergeable"] = False
+        self.assertIn(
+            "batches.independently_mergeable: expected true",
+            self.validate(config),
+        )
+
+    def test_rejects_empty_pre_merge_gate(self):
+        config = valid_config()
+        config["pre_merge"]["required"] = []
+        self.assertIn(
+            "pre_merge.required: must include safety_scan",
+            self.validate(config),
+        )
+
+    def test_rejects_non_positive_limits(self):
+        config = valid_config()
+        config["pre_merge"]["timeout_minutes"] = 0
+        config["batches"]["max_parallel"] = 0
+        errors = self.validate(config)
+        self.assertIn("pre_merge.timeout_minutes: expected integer >= 1", errors)
+        self.assertIn("batches.max_parallel: expected integer >= 1", errors)
+
+    def test_rejects_duplicate_review_owners(self):
+        config = valid_config()
+        config["review"]["batch_gate"]["owner"] = "spec-review-agent"
+        self.assertIn("review: gate owners must be distinct", self.validate(config))
+
+    def test_rejects_missing_review_owner(self):
+        config = valid_config()
+        del config["review"]["batch_gate"]["owner"]
+        self.assertIn("review.batch_gate.owner: required", self.validate(config))
 
 
 if __name__ == "__main__":

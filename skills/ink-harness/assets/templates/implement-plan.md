@@ -16,6 +16,21 @@ Record Batch dependencies before execution.
 
 ## Batch B-01
 
+```yaml batch-metadata
+id: B-01
+parallel_group: null
+depends_on: []
+files: []
+interfaces: []
+schema_changes: []
+schema_dependencies: []
+config_changes: []
+config_dependencies: []
+acceptance_criteria: [AC-EXAMPLE-01]
+order_independent: true
+execution: {}
+```
+
 ### Goal
 
 Replace this example with one independently mergeable outcome.

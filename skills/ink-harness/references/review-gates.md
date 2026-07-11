@@ -52,6 +52,8 @@ Required evidence:
 
 Exit: ordinary Batch may auto-merge; high-risk Batch waits for human merge approval.
 
+Build review packages from the validated effective project adapter. It is the only authority for required checks, gate owners, and project-added high-risk categories.
+
 ## Findings
 
 Classify findings as blocking or non-blocking. A blocking finding prevents the gate from passing. Fixes must be reviewed again by the gate owner; a fix report is not approval.

@@ -7,6 +7,10 @@ import yaml
 
 
 SECRET_KEY_PARTS = ("token", "secret", "password", "api_key", "private_key")
+SECRET_VALUE_PATTERN = re.compile(
+    r"-----BEGIN [A-Z ]*PRIVATE KEY-----|\bBearer\s+[A-Za-z0-9._-]{8,}|\b(?:sk|ghp|github_pat|xox[baprs])[-_][A-Za-z0-9_-]{8,}",
+    re.IGNORECASE,
+)
 
 
 def load_yaml(path):
@@ -33,6 +37,20 @@ def secret_key_errors(value, prefix=""):
     elif isinstance(value, list):
         for index, child in enumerate(value):
             errors.extend(secret_key_errors(child, f"{prefix}[{index}]"))
+    return errors
+
+
+def secret_value_errors(value, prefix=""):
+    errors = []
+    if isinstance(value, dict):
+        for key, child in value.items():
+            path = f"{prefix}.{key}" if prefix else str(key)
+            errors.extend(secret_value_errors(child, path))
+    elif isinstance(value, list):
+        for index, child in enumerate(value):
+            errors.extend(secret_value_errors(child, f"{prefix}[{index}]"))
+    elif isinstance(value, str) and SECRET_VALUE_PATTERN.search(value):
+        errors.append(f"{prefix or 'value'}: secret-like value is forbidden")
     return errors
 
 
@@ -78,3 +96,65 @@ def deep_merge(base, override):
         else:
             result[key] = deepcopy(value)
     return result
+
+
+def validate_schema(value, schema, path=""):
+    errors = []
+    expected_type = schema.get("type")
+    type_map = {
+        "object": dict,
+        "array": list,
+        "string": str,
+        "integer": int,
+        "boolean": bool,
+    }
+    if expected_type:
+        expected_types = expected_type if isinstance(expected_type, list) else [expected_type]
+        matches = any(
+            expected == "null" and value is None
+            or expected in type_map
+            and isinstance(value, type_map[expected])
+            and not (expected == "integer" and isinstance(value, bool))
+            for expected in expected_types
+        )
+        if not matches:
+            label = " or ".join(expected_types)
+            return [f"{path or 'configuration'}: expected {label}"]
+
+    if "const" in schema and value != schema["const"]:
+        expected = str(schema["const"]).lower() if isinstance(schema["const"], bool) else schema["const"]
+        errors.append(f"{path or 'configuration'}: expected {expected}")
+    if "enum" in schema and value not in schema["enum"]:
+        errors.append(f"{path or 'configuration'}: expected {' or '.join(map(str, schema['enum']))}")
+    if isinstance(value, str) and len(value) < schema.get("minLength", 0):
+        errors.append(f"{path or 'configuration'}: must not be empty")
+    if isinstance(value, int) and not isinstance(value, bool) and "minimum" in schema:
+        if value < schema["minimum"]:
+            errors.append(f"{path or 'configuration'}: expected integer >= {schema['minimum']}")
+
+    if isinstance(value, dict):
+        properties = schema.get("properties", {})
+        for required in schema.get("required", []):
+            if required not in value:
+                child = f"{path}.{required}" if path else required
+                errors.append(f"{child}: required")
+        if schema.get("additionalProperties") is False:
+            for key in value:
+                if key not in properties:
+                    child = f"{path}.{key}" if path else key
+                    errors.append(f"{child}: unsupported field")
+        for key, child_value in value.items():
+            if key in properties:
+                child_path = f"{path}.{key}" if path else key
+                errors.extend(validate_schema(child_value, properties[key], child_path))
+
+    if isinstance(value, list):
+        if len(value) < schema.get("minItems", 0):
+            errors.append(f"{path or 'configuration'}: expected at least {schema['minItems']} items")
+        if schema.get("uniqueItems") and len({json.dumps(item, sort_keys=True) for item in value}) != len(value):
+            errors.append(f"{path or 'configuration'}: duplicate items are forbidden")
+        item_schema = schema.get("items")
+        if item_schema:
+            for index, item in enumerate(value):
+                errors.extend(validate_schema(item, item_schema, f"{path}[{index}]"))
+    return errors

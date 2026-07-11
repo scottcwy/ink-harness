@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -11,6 +12,10 @@ import yaml
 SCRIPT_DIR = Path(__file__).resolve().parent
 SKILL_ROOT = SCRIPT_DIR.parent
 TEMPLATE_DIR = SKILL_ROOT / "assets" / "templates"
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from validate_config import validate_project_config
 
 
 class ConfirmationRequired(RuntimeError):
@@ -40,16 +45,70 @@ def _default_branch(root):
 def detect_project(project_root):
     root = Path(project_root).resolve()
     package = _read_package_json(root)
-    package_manager = "pnpm" if (root / "pnpm-workspace.yaml").exists() else "npm"
+    package_manager = "pnpm" if (root / "pnpm-workspace.yaml").exists() or (root / "pnpm-lock.yaml").exists() else "npm"
     if (root / "yarn.lock").exists():
         package_manager = "yarn"
+    languages = []
+    for marker, language in (
+        ("package.json", "javascript/typescript"),
+        ("pyproject.toml", "python"),
+        ("requirements.txt", "python"),
+        ("Cargo.toml", "rust"),
+        ("go.mod", "go"),
+    ):
+        if (root / marker).exists() and language not in languages:
+            languages.append(language)
+    worktree_directory = None
+    for candidate in (".worktrees", "worktrees"):
+        if (root / candidate).is_dir():
+            worktree_directory = candidate
+            break
+    safety = detect_instruction_safety(root)
     return {
         "name": package.get("name") or root.name,
         "default_branch": _default_branch(root),
         "package_manager": package_manager,
         "scripts": package.get("scripts") or {},
+        "languages": languages,
+        "worktree_directory": worktree_directory,
+        "safety": safety,
         "has_product": (root / "docs/product/PRODUCT.md").is_file(),
         "has_system": (root / "docs/system/SYSTEM.md").is_file(),
+    }
+
+
+def detect_instruction_safety(root):
+    instruction_paths = (
+        root / "AGENTS.md",
+        root / "CLAUDE.md",
+        root / ".github/copilot-instructions.md",
+    )
+    safety_words = re.compile(
+        r"never|must not|forbid|forbidden|prohibit|ban|禁止|杜绝|千万不要|红线",
+        re.IGNORECASE,
+    )
+    domain_pattern = re.compile(r"\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b", re.IGNORECASE)
+    source_patterns = set()
+    build_patterns = set()
+    for path in instruction_paths:
+        if not path.is_file():
+            continue
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            if not safety_words.search(line):
+                continue
+            domains = domain_pattern.findall(line)
+            if not domains:
+                continue
+            lowered = line.lower()
+            source_context = any(word in lowered for word in ("source", "code", "源码", "代码"))
+            build_context = any(word in lowered for word in ("build", "artifact", "compile", "产物", "构建", "编译"))
+            if source_context or not build_context:
+                source_patterns.update(domains)
+            if build_context or not source_context:
+                build_patterns.update(domains)
+    return {
+        "forbidden_source_patterns": sorted(source_patterns),
+        "forbidden_build_patterns": sorted(build_patterns),
     }
 
 
@@ -97,8 +156,8 @@ def build_config_proposal(project_root):
             "required_before_release": ["full_e2e", "dead_code", "duplication"],
         },
         "safety": {
-            "forbidden_source_patterns": [],
-            "forbidden_build_patterns": [],
+            "forbidden_source_patterns": detected["safety"]["forbidden_source_patterns"],
+            "forbidden_build_patterns": detected["safety"]["forbidden_build_patterns"],
             "build_output_dirs": [],
         },
         "batches": {
@@ -168,15 +227,27 @@ def _ensure_gitignore(root):
             handle.write(f"{entry}\n")
 
 
+def _ensure_directory(path):
+    if path.exists() and not path.is_dir():
+        raise FileExistsError(f"required directory path is a file: {path}")
+    path.mkdir(parents=True, exist_ok=True)
+
+
 def initialize_project(project_root, confirmed=False):
     root = Path(project_root).resolve()
     if not confirmed:
         raise ConfirmationRequired("Tech Lead confirmation is required before initialization")
 
     created = []
-    (root / ".spec-harness/runs").mkdir(parents=True, exist_ok=True)
-    (root / "docs/system/adr").mkdir(parents=True, exist_ok=True)
-    (root / "docs/changes").mkdir(parents=True, exist_ok=True)
+    _ensure_directory(root / ".spec-harness/runs")
+    _ensure_directory(root / "docs/product")
+    _ensure_directory(root / "docs/system/adr")
+    _ensure_directory(root / "docs/changes")
+
+    proposal = build_config_proposal(root)
+    config_errors = validate_project_config(proposal, root)
+    if config_errors:
+        raise ValueError("invalid generated project adapter: " + "; ".join(config_errors))
 
     _copy_if_missing("product.md", root / "docs/product/PRODUCT.md", created, root)
     _copy_if_missing("system.md", root / "docs/system/SYSTEM.md", created, root)
@@ -185,7 +256,7 @@ def initialize_project(project_root, confirmed=False):
     if not config_path.exists():
         config_path.parent.mkdir(parents=True, exist_ok=True)
         config_path.write_text(
-            yaml.safe_dump(build_config_proposal(root), sort_keys=False, allow_unicode=True),
+            yaml.safe_dump(proposal, sort_keys=False, allow_unicode=True),
             encoding="utf-8",
         )
         created.append(str(config_path.relative_to(root)))

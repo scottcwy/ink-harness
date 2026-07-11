@@ -54,6 +54,21 @@ class ProjectInitializationTests(unittest.TestCase):
         self.assertEqual("rtk pnpm test", proposal["commands"]["test"])
         self.assertEqual("rtk pnpm lint", proposal["commands"]["lint"])
 
+    def test_proposal_detects_forbidden_domain_from_project_instructions(self):
+        (self.root / "AGENTS.md").write_text(
+            "Never allow `api.example.com` in source or build artifacts.\n",
+            encoding="utf-8",
+        )
+        proposal = self.module.build_config_proposal(self.root)
+        self.assertEqual(
+            ["api.example.com"],
+            proposal["safety"]["forbidden_source_patterns"],
+        )
+        self.assertEqual(
+            ["api.example.com"],
+            proposal["safety"]["forbidden_build_patterns"],
+        )
+
     def test_unconfirmed_init_refuses_to_write(self):
         before = snapshot(self.root)
         with self.assertRaises(self.module.ConfirmationRequired):
@@ -83,6 +98,14 @@ class ProjectInitializationTests(unittest.TestCase):
         self.module.initialize_project(self.root, confirmed=True)
         lines = gitignore.read_text(encoding="utf-8").splitlines()
         self.assertEqual(1, lines.count(".spec-harness/local.yaml"))
+
+    def test_init_rejects_file_where_directory_is_required(self):
+        docs = self.root / "docs"
+        docs.mkdir()
+        (docs / "changes").write_text("conflict\n", encoding="utf-8")
+        with self.assertRaises(FileExistsError):
+            self.module.initialize_project(self.root, confirmed=True)
+        self.assertFalse((self.root / ".spec-harness/project.yaml").exists())
 
 
 if __name__ == "__main__":

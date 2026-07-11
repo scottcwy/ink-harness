@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+import subprocess
+import sys
+from pathlib import Path
+
+
+PLUGIN_ROOT = Path(__file__).resolve().parents[1]
+SCRIPT_ROOT = PLUGIN_ROOT / "skills" / "ink-harness" / "scripts"
+COMMANDS = {
+    "init": "init_project.py",
+    "validate-config": "validate_config.py",
+    "validate-design": "validate_design.py",
+    "validate-plan": "validate_plan.py",
+    "route": "route_phase.py",
+    "review-package": "build_review_package.py",
+}
+
+
+def print_help():
+    print("Usage: ink-harness <command> [arguments]")
+    print("")
+    print("Commands:")
+    for command in COMMANDS:
+        print(f"  {command}")
+
+
+def main():
+    if len(sys.argv) < 2 or sys.argv[1] in {"-h", "--help"}:
+        print_help()
+        return 0
+    command = sys.argv[1]
+    script_name = COMMANDS.get(command)
+    if script_name is None:
+        print(f"Unknown command: {command}", file=sys.stderr)
+        print_help()
+        return 2
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT_ROOT / script_name), *sys.argv[2:]],
+        check=False,
+    )
+    return result.returncode
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

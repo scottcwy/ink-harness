@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -8,60 +9,17 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from common import deep_merge, load_yaml, resolve_project_path, secret_key_errors
+from common import (
+    deep_merge,
+    load_yaml,
+    resolve_project_path,
+    secret_key_errors,
+    secret_value_errors,
+    validate_schema,
+)
 
 
-ALLOWED_FIELDS = {
-    "": {
-        "version",
-        "project",
-        "documents",
-        "change_packet",
-        "commands",
-        "pre_merge",
-        "deep_audit",
-        "safety",
-        "batches",
-        "worktrees",
-        "review",
-        "merge",
-        "rollback",
-    },
-    "project": {"name", "default_branch", "package_manager"},
-    "documents": {"product", "system", "adr_dir", "changes_dir"},
-    "change_packet": {"design_file", "plan_file"},
-    "commands": {"install", "test", "typecheck", "lint", "build", "affected_test"},
-    "pre_merge": {"timeout_minutes", "required"},
-    "deep_audit": {"schedule", "required_before_release"},
-    "safety": {
-        "forbidden_source_patterns",
-        "forbidden_build_patterns",
-        "build_output_dirs",
-    },
-    "batches": {
-        "one_pr_per_batch",
-        "independently_mergeable",
-        "require_verification_matrix",
-        "max_parallel",
-        "parallel_requirements",
-    },
-    "batches.parallel_requirements": {
-        "disjoint_files",
-        "disjoint_public_interfaces",
-        "no_unmerged_schema_dependency",
-        "order_independent_behavior",
-    },
-    "worktrees": {"enabled", "directory", "branch_prefix"},
-    "review": {"design_gate", "batch_gate", "integration_gate"},
-    "review.design_gate": {"owner"},
-    "review.batch_gate": {"owner"},
-    "review.integration_gate": {"owner"},
-    "merge": {"normal_batch", "require_human_approval"},
-    "rollback": {"default", "require_explicit_plan_for"},
-}
-
-REQUIRED_SECTIONS = set(ALLOWED_FIELDS[""])
-REQUIRED_COMMANDS = {"install", "test", "typecheck", "lint", "build"}
+SCHEMA_PATH = SCRIPT_DIR.parent / "schemas" / "project.schema.json"
 BUILT_IN_HUMAN_APPROVAL = {
     "database_migration",
     "payment",
@@ -75,22 +33,6 @@ PROTECTED_LIST_PATHS = (
     ("safety", "forbidden_build_patterns"),
     ("merge", "require_human_approval"),
 )
-
-
-def _walk_unknown_fields(value, path=""):
-    errors = []
-    if not isinstance(value, dict):
-        return errors
-    allowed = ALLOWED_FIELDS.get(path)
-    if allowed is not None:
-        for key in value:
-            if key not in allowed and not secret_key_errors({key: value[key]}, path):
-                child_path = f"{path}.{key}" if path else key
-                errors.append(f"{child_path}: unsupported field")
-    for key, child in value.items():
-        child_path = f"{path}.{key}" if path else key
-        errors.extend(_walk_unknown_fields(child, child_path))
-    return errors
 
 
 def _nested(data, path):
@@ -107,23 +49,13 @@ def validate_project_config(data, project_root, base_config=None):
         return ["configuration: expected mapping"]
 
     candidate = deep_merge(base_config, data) if base_config is not None else data
+    schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
     errors = secret_key_errors(candidate)
-    errors.extend(_walk_unknown_fields(candidate))
-
-    for section in sorted(REQUIRED_SECTIONS):
-        if section not in candidate:
-            errors.append(f"{section}: required")
-
-    commands = candidate.get("commands")
-    if isinstance(commands, dict):
-        for name in sorted(REQUIRED_COMMANDS):
-            if not commands.get(name):
-                errors.append(f"commands.{name}: required")
+    errors.extend(secret_value_errors(candidate))
+    errors.extend(validate_schema(candidate, schema))
 
     merge = candidate.get("merge")
     if isinstance(merge, dict):
-        if merge.get("normal_batch") not in {"auto", "manual"}:
-            errors.append("merge.normal_batch: expected auto or manual")
         approvals = set(merge.get("require_human_approval") or [])
         missing = sorted(BUILT_IN_HUMAN_APPROVAL - approvals)
         for category in missing:
@@ -144,6 +76,20 @@ def validate_project_config(data, project_root, base_config=None):
             parent = resolved if name.endswith("_dir") else resolved.parent
             if not parent.exists():
                 errors.append(f"documents.{name}: parent directory does not exist")
+
+    pre_merge = candidate.get("pre_merge")
+    if isinstance(pre_merge, dict) and "safety_scan" not in (pre_merge.get("required") or []):
+        errors.append("pre_merge.required: must include safety_scan")
+
+    review = candidate.get("review")
+    if isinstance(review, dict):
+        owners = []
+        for gate in ("design_gate", "batch_gate", "integration_gate"):
+            value = review.get(gate)
+            if isinstance(value, dict) and value.get("owner"):
+                owners.append(value["owner"])
+        if len(owners) == 3 and len(set(owners)) != 3:
+            errors.append("review: gate owners must be distinct")
 
     if base_config is not None:
         for path in PROTECTED_LIST_PATHS:
