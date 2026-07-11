@@ -27,6 +27,12 @@ Each evidence record includes:
 
 The evidence path must exist inside the project when the review package is built. Evidence recorded for another commit, a missing or changed file, a nonzero exit status, or a caller-invented check list blocks the gate. Configuration and reviewed Change Packet artifacts must match the current HEAD blob.
 
+## Trust Boundary
+
+Ink-Harness verifies consistency, freshness, scope, Git ancestry, policy derivation, and file hashes. Repository permissions, branch protection, CI identity, and human account control are the trust anchors. A local plugin cannot cryptographically prove that an authorized repository writer actually ran a command or that an approval actor owns an external identity without a signing service or CI/provider attestation.
+
+Do not invent a local shared secret or HMAC: project rules forbid secrets in harness state, and a secret available to the same writer would not establish independent identity. Projects needing adversarial authenticity must attach provider-signed CI attestations or review identities through an external integration. That integration is outside version 1; its absence is a documented residual risk, not permission to skip the required evidence contract.
+
 Resumable Batch completion uses a `batch-complete` JSON Line that binds the Batch ID and reachable commit to a Batch Gate package path and SHA-256. Legacy free-form `review clean` text, missing packages, changed packages, or changed command evidence do not mark a Batch complete.
 
 ## Pre-Merge Gate
