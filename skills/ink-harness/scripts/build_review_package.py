@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 import argparse
+from copy import deepcopy
+from datetime import datetime
+import hashlib
 import json
 import subprocess
 import sys
@@ -134,6 +137,10 @@ def build_review_package(
             for field in ("timestamp", "command", "scope"):
                 if not record.get(field):
                     raise ReviewPackageError(f"evidence {name} {field} is required")
+            try:
+                datetime.fromisoformat(record["timestamp"].replace("Z", "+00:00"))
+            except ValueError as error:
+                raise ReviewPackageError(f"evidence {name} timestamp must be ISO-8601") from error
 
     high_risk = HIGH_RISK_CATEGORIES | set(project_high_risk)
     for risk in risks:
@@ -142,6 +149,15 @@ def build_review_package(
     if gate == "integration" and approvals.get("human") and not Path(approvals["human"]).is_file():
         raise ReviewPackageError("human approval path does not exist")
 
+    normalized_evidence = deepcopy(evidence)
+    for name, record in normalized_evidence.items():
+        if isinstance(record, dict) and record.get("path") and Path(record["path"]).is_file():
+            record["sha256"] = hashlib.sha256(Path(record["path"]).read_bytes()).hexdigest()
+    approval_hashes = {}
+    for name, path in approvals.items():
+        if isinstance(path, str) and Path(path).is_file():
+            approval_hashes[name] = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
     return {
         "gate": gate,
         "current_commit": current_commit,
@@ -149,10 +165,11 @@ def build_review_package(
         "reviewer": reviewer,
         "risks": sorted(set(risks)),
         "approvals": approvals,
-        "evidence": evidence,
+        "evidence": normalized_evidence,
         "required_checks": required_checks,
         "role_owners": role_owners,
         "artifact_revisions": artifact_revisions,
+        "approval_hashes": approval_hashes,
         "blocking_findings": blocking_findings,
         "project_high_risk": sorted(set(project_high_risk)),
         "project_config": str(Path(project_config).resolve()),

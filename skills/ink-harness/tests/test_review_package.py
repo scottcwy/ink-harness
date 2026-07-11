@@ -180,6 +180,15 @@ class ReviewPackageTests(unittest.TestCase):
         ):
             self.build(evidence=invalid)
 
+    def test_rejects_invalid_evidence_timestamp(self):
+        invalid = self.evidence()
+        invalid["tests"]["timestamp"] = "sometime"
+        with self.assertRaisesRegex(
+            self.module.ReviewPackageError,
+            "evidence tests timestamp must be ISO-8601",
+        ):
+            self.build(evidence=invalid)
+
     def test_rejects_wrong_gate_owner(self):
         with self.assertRaisesRegex(
             self.module.ReviewPackageError,
@@ -229,6 +238,11 @@ class ReviewPackageTests(unittest.TestCase):
             "current_commit must equal repository HEAD",
         ):
             self.build(current_commit="abc1234", evidence=self.evidence(commit="abc1234"))
+
+    def test_package_hashes_evidence_files(self):
+        package = self.build()
+        digest = package["evidence"]["tests"]["sha256"]
+        self.assertRegex(digest, r"^[0-9a-f]{64}$")
 
 
 if __name__ == "__main__":
