@@ -78,7 +78,7 @@ Require Tech Lead confirmation before:
 python3 <skill-root>/scripts/init_project.py --project-root <root> --confirm
 ```
 
-Initialization writes only missing files. It must not migrate or overwrite existing product or system documents without explicit authorization.
+Initialization performs a complete path, template, and adapter preflight before writing. An existing `project.yaml` must validate; a conflicting file/directory path aborts with no repository changes. Initialization writes only missing files and rolls back partial writes on failure. It must not migrate or overwrite existing product or system documents without explicit authorization.
 
 Validate the resulting adapter:
 

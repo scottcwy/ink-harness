@@ -103,9 +103,43 @@ class ProjectInitializationTests(unittest.TestCase):
         docs = self.root / "docs"
         docs.mkdir()
         (docs / "changes").write_text("conflict\n", encoding="utf-8")
+        before = snapshot(self.root)
         with self.assertRaises(FileExistsError):
             self.module.initialize_project(self.root, confirmed=True)
-        self.assertFalse((self.root / ".spec-harness/project.yaml").exists())
+        self.assertEqual(before, snapshot(self.root))
+
+    def test_init_rejects_directory_at_product_document_path_atomically(self):
+        product = self.root / "docs/product/PRODUCT.md"
+        product.mkdir(parents=True)
+        before = snapshot(self.root)
+        with self.assertRaises(FileExistsError):
+            self.module.initialize_project(self.root, confirmed=True)
+        self.assertEqual(before, snapshot(self.root))
+
+    def test_init_rejects_directory_at_system_document_path_atomically(self):
+        system = self.root / "docs/system/SYSTEM.md"
+        system.mkdir(parents=True)
+        before = snapshot(self.root)
+        with self.assertRaises(FileExistsError):
+            self.module.initialize_project(self.root, confirmed=True)
+        self.assertEqual(before, snapshot(self.root))
+
+    def test_init_rejects_directory_at_project_config_path_atomically(self):
+        config = self.root / ".spec-harness/project.yaml"
+        config.mkdir(parents=True)
+        before = snapshot(self.root)
+        with self.assertRaises(FileExistsError):
+            self.module.initialize_project(self.root, confirmed=True)
+        self.assertEqual(before, snapshot(self.root))
+
+    def test_init_rejects_invalid_existing_project_config_atomically(self):
+        config = self.root / ".spec-harness/project.yaml"
+        config.parent.mkdir(parents=True)
+        config.write_text("version: 1\n", encoding="utf-8")
+        before = snapshot(self.root)
+        with self.assertRaisesRegex(ValueError, "invalid existing project adapter"):
+            self.module.initialize_project(self.root, confirmed=True)
+        self.assertEqual(before, snapshot(self.root))
 
 
 if __name__ == "__main__":

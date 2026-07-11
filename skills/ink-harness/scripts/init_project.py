@@ -4,6 +4,7 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import yaml
@@ -15,6 +16,7 @@ TEMPLATE_DIR = SKILL_ROOT / "assets" / "templates"
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
+from common import load_yaml, resolve_project_path
 from validate_config import validate_project_config
 
 
@@ -208,7 +210,6 @@ def build_config_proposal(project_root):
 def _copy_if_missing(template_name, destination, created, root):
     if destination.exists():
         return
-    destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_text(
         (TEMPLATE_DIR / template_name).read_text(encoding="utf-8"),
         encoding="utf-8",
@@ -227,10 +228,90 @@ def _ensure_gitignore(root):
             handle.write(f"{entry}\n")
 
 
-def _ensure_directory(path):
-    if path.exists() and not path.is_dir():
-        raise FileExistsError(f"required directory path is a file: {path}")
-    path.mkdir(parents=True, exist_ok=True)
+def _document_paths(root, config):
+    documents = config["documents"]
+    return {
+        "product": resolve_project_path(root, documents["product"]),
+        "system": resolve_project_path(root, documents["system"]),
+        "adr_dir": resolve_project_path(root, documents["adr_dir"]),
+        "changes_dir": resolve_project_path(root, documents["changes_dir"]),
+    }
+
+
+def _validate_generated_proposal(proposal):
+    with tempfile.TemporaryDirectory() as tempdir:
+        shadow = Path(tempdir)
+        paths = _document_paths(shadow, proposal)
+        paths["product"].parent.mkdir(parents=True, exist_ok=True)
+        paths["system"].parent.mkdir(parents=True, exist_ok=True)
+        paths["adr_dir"].mkdir(parents=True, exist_ok=True)
+        paths["changes_dir"].mkdir(parents=True, exist_ok=True)
+        errors = validate_project_config(proposal, shadow)
+    if errors:
+        raise ValueError("invalid generated project adapter: " + "; ".join(errors))
+
+
+def _preflight(root, proposal):
+    if not root.is_dir():
+        raise FileNotFoundError(f"project root is not a directory: {root}")
+    config_path = root / ".spec-harness/project.yaml"
+    if config_path.exists() and not config_path.is_file():
+        raise FileExistsError(f"required file path is not a file: {config_path}")
+    if config_path.is_file():
+        try:
+            config = load_yaml(config_path)
+        except (OSError, ValueError) as error:
+            raise ValueError(f"invalid existing project adapter: {error}") from error
+        errors = validate_project_config(config, root)
+        if errors:
+            raise ValueError("invalid existing project adapter: " + "; ".join(errors))
+    else:
+        _validate_generated_proposal(proposal)
+        config = proposal
+
+    paths = _document_paths(root, config)
+    leaf_directories = {
+        root / ".spec-harness",
+        root / ".spec-harness/runs",
+        paths["product"].parent,
+        paths["system"].parent,
+        paths["adr_dir"],
+        paths["changes_dir"],
+    }
+    required_directories = set()
+    for leaf in leaf_directories:
+        current = leaf
+        while current != root:
+            required_directories.add(current)
+            current = current.parent
+    for directory in sorted(required_directories, key=lambda value: (len(value.parts), str(value))):
+        if directory.exists() and not directory.is_dir():
+            raise FileExistsError(f"required directory path is a file: {directory}")
+    for file_path in (paths["product"], paths["system"], root / ".gitignore"):
+        if file_path.exists() and not file_path.is_file():
+            raise FileExistsError(f"required file path is not a file: {file_path}")
+    for template_name in ("product.md", "system.md"):
+        template = TEMPLATE_DIR / template_name
+        if not template.is_file():
+            raise FileNotFoundError(f"missing initialization template: {template}")
+    return config, paths, required_directories
+
+
+def _rollback_initialization(created_files, created_directories, gitignore, original_gitignore):
+    if original_gitignore is None:
+        if gitignore.exists() and gitignore.is_file():
+            gitignore.unlink()
+    else:
+        gitignore.write_bytes(original_gitignore)
+    for path in reversed(created_files):
+        if path.exists() and path.is_file():
+            path.unlink()
+    for path in sorted(created_directories, key=lambda value: len(value.parts), reverse=True):
+        if path.exists() and path.is_dir():
+            try:
+                path.rmdir()
+            except OSError:
+                pass
 
 
 def initialize_project(project_root, confirmed=False):
@@ -238,30 +319,48 @@ def initialize_project(project_root, confirmed=False):
     if not confirmed:
         raise ConfirmationRequired("Tech Lead confirmation is required before initialization")
 
-    created = []
-    _ensure_directory(root / ".spec-harness/runs")
-    _ensure_directory(root / "docs/product")
-    _ensure_directory(root / "docs/system/adr")
-    _ensure_directory(root / "docs/changes")
-
     proposal = build_config_proposal(root)
-    config_errors = validate_project_config(proposal, root)
-    if config_errors:
-        raise ValueError("invalid generated project adapter: " + "; ".join(config_errors))
-
-    _copy_if_missing("product.md", root / "docs/product/PRODUCT.md", created, root)
-    _copy_if_missing("system.md", root / "docs/system/SYSTEM.md", created, root)
-
+    _, paths, required_directories = _preflight(root, proposal)
+    created = []
+    created_files = []
+    created_directories = []
     config_path = root / ".spec-harness/project.yaml"
-    if not config_path.exists():
-        config_path.parent.mkdir(parents=True, exist_ok=True)
-        config_path.write_text(
-            yaml.safe_dump(proposal, sort_keys=False, allow_unicode=True),
-            encoding="utf-8",
-        )
-        created.append(str(config_path.relative_to(root)))
+    gitignore = root / ".gitignore"
+    original_gitignore = gitignore.read_bytes() if gitignore.is_file() else None
+    try:
+        for directory in sorted(
+            required_directories, key=lambda value: (len(value.parts), str(value))
+        ):
+            if not directory.exists():
+                directory.mkdir()
+                created_directories.append(directory)
 
-    _ensure_gitignore(root)
+        before = paths["product"].exists()
+        _copy_if_missing("product.md", paths["product"], created, root)
+        if not before:
+            created_files.append(paths["product"])
+        before = paths["system"].exists()
+        _copy_if_missing("system.md", paths["system"], created, root)
+        if not before:
+            created_files.append(paths["system"])
+
+        if not config_path.exists():
+            config_path.write_text(
+                yaml.safe_dump(proposal, sort_keys=False, allow_unicode=True),
+                encoding="utf-8",
+            )
+            created_files.append(config_path)
+            created.append(str(config_path.relative_to(root)))
+
+        _ensure_gitignore(root)
+    except Exception:
+        _rollback_initialization(
+            created_files,
+            created_directories,
+            gitignore,
+            original_gitignore,
+        )
+        raise
     return created
 
 
