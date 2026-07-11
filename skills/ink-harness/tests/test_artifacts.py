@@ -104,6 +104,60 @@ Run required checks.
 """
 
 
+def batch_text(batch_id, acceptance_id, parallel_group=None, depends_on=None):
+    group = parallel_group or "null"
+    dependencies = ", ".join(depends_on or [])
+    return f"""## Batch {batch_id}
+```yaml batch-metadata
+id: {batch_id}
+parallel_group: {group}
+depends_on: [{dependencies}]
+files: [src/{batch_id.lower()}.ts]
+interfaces: [{batch_id}.run]
+schema_changes: []
+schema_dependencies: []
+config_changes: []
+config_dependencies: []
+acceptance_criteria: [{acceptance_id}]
+order_independent: true
+execution: {{}}
+```
+### Goal
+Deliver {batch_id}.
+### Acceptance Criteria
+- `{acceptance_id}`
+### Files And Boundaries
+- `src/{batch_id.lower()}.ts`
+### Interfaces
+- `{batch_id}.run`
+### Verification
+- `rtk test`
+### Documentation Impact
+No semantic impact.
+### Risk And Rollback
+Revert PR.
+### Execution Record
+Not started.
+"""
+
+
+def multi_batch_plan(*batches):
+    return """---
+status: planned
+change_id: sample-change
+design_revision: 2
+---
+# Sample Plan
+## Source
+Frozen design revision 2.
+## Dependency Graph
+Dependencies are declared in batch metadata.
+""" + "\n".join(batches) + """
+## Final Integration Gate
+Run required checks.
+"""
+
+
 class ArtifactValidationTests(unittest.TestCase):
     def setUp(self):
         self.design_module = load_module("validate_design")
@@ -244,6 +298,72 @@ Not started.
         plan.write_text(first.replace("## Final Integration Gate", second_batch + "\n## Final Integration Gate"), encoding="utf-8")
         self.assertIn(
             "B-01/B-02: shared public interfaces Sample.run",
+            self.plan_module.validate_plan(plan, design),
+        )
+
+    def test_plan_rejects_direct_dependency_inside_parallel_group(self):
+        design = self.root / "implement-design.md"
+        plan = self.root / "implement-plan.md"
+        design.write_text(design_text(second_criterion=True), encoding="utf-8")
+        plan.write_text(
+            multi_batch_plan(
+                batch_text("B-01", "AC-01", parallel_group="G-01"),
+                batch_text(
+                    "B-02",
+                    "AC-02",
+                    parallel_group="G-01",
+                    depends_on=["B-01"],
+                ),
+            ),
+            encoding="utf-8",
+        )
+        self.assertIn(
+            "B-01/B-02: logical dependency prevents parallel execution",
+            self.plan_module.validate_plan(plan, design),
+        )
+
+    def test_plan_rejects_transitive_dependency_inside_parallel_group(self):
+        design = self.root / "implement-design.md"
+        plan = self.root / "implement-plan.md"
+        design_body = design_text(second_criterion=True).replace(
+            "## Verification Matrix",
+            "- `AC-03`: Third observable result.\n## Verification Matrix",
+        ).replace(
+            "## Rollout And Rollback",
+            "| AC-03 | required | skipped | skipped | Pure behavior. |\n## Rollout And Rollback",
+        )
+        design.write_text(design_body, encoding="utf-8")
+        plan.write_text(
+            multi_batch_plan(
+                batch_text("B-01", "AC-01", parallel_group="G-01"),
+                batch_text("B-02", "AC-02", depends_on=["B-01"]),
+                batch_text(
+                    "B-03",
+                    "AC-03",
+                    parallel_group="G-01",
+                    depends_on=["B-02"],
+                ),
+            ),
+            encoding="utf-8",
+        )
+        self.assertIn(
+            "B-01/B-03: logical dependency prevents parallel execution",
+            self.plan_module.validate_plan(plan, design),
+        )
+
+    def test_plan_rejects_dependency_cycle(self):
+        design = self.root / "implement-design.md"
+        plan = self.root / "implement-plan.md"
+        design.write_text(design_text(second_criterion=True), encoding="utf-8")
+        plan.write_text(
+            multi_batch_plan(
+                batch_text("B-01", "AC-01", depends_on=["B-02"]),
+                batch_text("B-02", "AC-02", depends_on=["B-01"]),
+            ),
+            encoding="utf-8",
+        )
+        self.assertIn(
+            "dependencies: cycle detected B-01 -> B-02 -> B-01",
             self.plan_module.validate_plan(plan, design),
         )
 

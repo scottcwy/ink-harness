@@ -54,6 +54,49 @@ def _batch_metadata(batch_id, batch_body):
     return metadata, None
 
 
+def _dependency_cycle(graph):
+    state = {}
+    stack = []
+
+    def visit(batch_id):
+        state[batch_id] = "visiting"
+        stack.append(batch_id)
+        for dependency in sorted(graph.get(batch_id, [])):
+            if dependency not in graph:
+                continue
+            if state.get(dependency) == "visiting":
+                start = stack.index(dependency)
+                return stack[start:] + [dependency]
+            if state.get(dependency) is None:
+                cycle = visit(dependency)
+                if cycle:
+                    return cycle
+        stack.pop()
+        state[batch_id] = "visited"
+        return None
+
+    for batch_id in sorted(graph):
+        if state.get(batch_id) is None:
+            cycle = visit(batch_id)
+            if cycle:
+                return cycle
+    return None
+
+
+def _depends_on(batch_id, target_id, graph):
+    pending = list(graph.get(batch_id, []))
+    visited = set()
+    while pending:
+        dependency = pending.pop()
+        if dependency == target_id:
+            return True
+        if dependency in visited:
+            continue
+        visited.add(dependency)
+        pending.extend(graph.get(dependency, []))
+    return False
+
+
 def validate_plan(plan_path, design_path):
     try:
         plan_metadata, plan_body, plan_headings = parse_markdown_artifact(plan_path)
@@ -160,6 +203,12 @@ def validate_plan(plan_path, design_path):
         for dependency in metadata.get("depends_on", []):
             if dependency not in known_ids:
                 errors.append(f"Batch {metadata['id']}: unknown dependency {dependency}")
+    dependency_graph = {
+        metadata["id"]: list(metadata.get("depends_on", [])) for metadata in parsed_batches
+    }
+    cycle = _dependency_cycle(dependency_graph)
+    if cycle:
+        errors.append(f"dependencies: cycle detected {' -> '.join(cycle)}")
     for criterion in sorted(design_criteria - covered_criteria):
         errors.append(f"Acceptance Criteria: no Batch covers {criterion}")
 
@@ -170,6 +219,15 @@ def validate_plan(plan_path, design_path):
             groups.setdefault(group, []).append(metadata)
     for group_batches in groups.values():
         if len(group_batches) > 1:
+            for first, second in itertools.combinations(group_batches, 2):
+                first_id = first["id"]
+                second_id = second["id"]
+                if _depends_on(first_id, second_id, dependency_graph) or _depends_on(
+                    second_id, first_id, dependency_graph
+                ):
+                    errors.append(
+                        f"{first_id}/{second_id}: logical dependency prevents parallel execution"
+                    )
             _, parallel_errors = batches_are_parallel_safe(group_batches)
             errors.extend(parallel_errors)
     return sorted(set(errors))
