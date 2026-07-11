@@ -1,0 +1,66 @@
+version: 1
+project:
+  name: sample
+  default_branch: main
+  package_manager: pnpm
+documents:
+  product: docs/product/PRODUCT.md
+  system: docs/system/SYSTEM.md
+  adr_dir: docs/system/adr
+  changes_dir: docs/changes
+change_packet:
+  design_file: implement-design.md
+  plan_file: implement-plan.md
+commands:
+  install: rtk pnpm install
+  test: rtk pnpm test
+  typecheck: rtk pnpm typecheck
+  lint: rtk pnpm lint
+  build: rtk pnpm build
+pre_merge:
+  timeout_minutes: 10
+  required: [affected_tests, typecheck, lint, build, safety_scan]
+deep_audit:
+  schedule: weekly
+  required_before_release: [full_e2e, dead_code, duplication]
+safety:
+  forbidden_source_patterns: [api.example.com]
+  forbidden_build_patterns: [api.example.com]
+  build_output_dirs: [dist]
+batches:
+  one_pr_per_batch: true
+  independently_mergeable: true
+  require_verification_matrix: true
+  max_parallel: 3
+  parallel_requirements:
+    disjoint_files: true
+    disjoint_public_interfaces: true
+    no_unmerged_schema_dependency: true
+    order_independent_behavior: true
+worktrees:
+  enabled: true
+  directory: .worktrees
+  branch_prefix: codex/
+review:
+  design_gate:
+    owner: spec-review-agent
+  batch_gate:
+    owner: code-review-agent
+  integration_gate:
+    owner: tech-lead-agent
+merge:
+  normal_batch: auto
+  require_human_approval:
+    - database_migration
+    - payment
+    - security
+    - production_config
+    - breaking_public_api
+    - irreversible_data_write
+rollback:
+  default: revert_pr
+  require_explicit_plan_for:
+    - database_migration
+    - external_protocol
+    - payment
+    - irreversible_data_write

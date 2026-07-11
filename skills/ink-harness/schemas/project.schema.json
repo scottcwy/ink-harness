@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ink-harness.local/project.schema.json",
+  "title": "Ink-Harness project adapter",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "project",
+    "documents",
+    "change_packet",
+    "commands",
+    "pre_merge",
+    "deep_audit",
+    "safety",
+    "batches",
+    "worktrees",
+    "review",
+    "merge",
+    "rollback"
+  ],
+  "properties": {
+    "version": {"const": 1},
+    "project": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "default_branch", "package_manager"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1},
+        "default_branch": {"type": "string", "minLength": 1},
+        "package_manager": {"type": "string", "minLength": 1}
+      }
+    },
+    "documents": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["product", "system", "adr_dir", "changes_dir"],
+      "properties": {
+        "product": {"type": "string", "minLength": 1},
+        "system": {"type": "string", "minLength": 1},
+        "adr_dir": {"type": "string", "minLength": 1},
+        "changes_dir": {"type": "string", "minLength": 1}
+      }
+    },
+    "change_packet": {"type": "object"},
+    "commands": {"type": "object"},
+    "pre_merge": {"type": "object"},
+    "deep_audit": {"type": "object"},
+    "safety": {"type": "object"},
+    "batches": {"type": "object"},
+    "worktrees": {"type": "object"},
+    "review": {"type": "object"},
+    "merge": {"type": "object"},
+    "rollback": {"type": "object"}
+  }
+}
