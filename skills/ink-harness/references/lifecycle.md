@@ -24,7 +24,22 @@ INTEGRATION_BLOCKED
 SUPERSEDED
 ```
 
-Advance one state only after its exit evidence exists. Record actor, timestamp, prior state, next state, artifact revision, commit, and evidence paths in `.spec-harness/runs/<change>/progress.md`.
+Advance one state only after the target state is materialized and its exit evidence exists. Record actor, timestamp, prior state, next state, artifact revision, current Git commit, and hashed evidence paths as `transition` JSON Lines in `.spec-harness/runs/<change>/progress.md`.
+
+Only these forward transitions are valid:
+
+```text
+UNINITIALIZED -> PROJECT_READY
+PROJECT_READY -> DESIGN_DRAFT
+DESIGN_DRAFT -> DESIGN_FROZEN
+DESIGN_FROZEN -> PLAN_READY
+PLAN_READY -> BATCHES_RUNNING
+BATCHES_RUNNING -> BATCHES_REVIEWED
+BATCHES_REVIEWED -> INTEGRATION_VERIFIED
+INTEGRATION_VERIFIED -> MERGED
+```
+
+Blocked states may return only to their documented recovery state. Design, Batch, and Integration transitions require the configured gate owner and a matching current-head review package. Reject unsafe change IDs, stale ledger state, missing evidence, revision mismatches, and newline-bearing ledger fields.
 
 ## Document States
 

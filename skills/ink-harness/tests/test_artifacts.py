@@ -57,11 +57,12 @@ No amendments.
 """
 
 
-def plan_text(design_revision=2, acceptance_id="AC-01"):
+def plan_text(design_revision=2, acceptance_id="AC-01", revision=1):
     return f"""---
 status: planned
 change_id: sample-change
 design_revision: {design_revision}
+revision: {revision}
 ---
 # Sample Plan
 ## Source
@@ -238,7 +239,7 @@ class ArtifactValidationTests(unittest.TestCase):
         design = self.root / "implement-design.md"
         plan = self.root / "implement-plan.md"
         design.write_text(design_text(), encoding="utf-8")
-        plan.write_text(plan_text(), encoding="utf-8")
+        plan.write_text(plan_text().replace("revision: 1\n", "", 1), encoding="utf-8")
         self.assertIn(
             "revision: plan requires a positive revision",
             self.plan_module.validate_plan(plan, design),

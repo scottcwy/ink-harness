@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import subprocess
 import tempfile
 import unittest
@@ -167,6 +168,26 @@ class PhaseRouterTests(unittest.TestCase):
 
     def test_record_transition_appends_durable_ledger(self):
         self.assertIsNotNone(self.module, "route_phase.py must exist")
+        self.configure()
+        change = self.root / "docs/changes/sample-change"
+        change.mkdir(parents=True)
+        (change / "implement-design.md").write_text(design_text(revision=2), encoding="utf-8")
+        commit = self.commit()
+        evidence = self.root / "reviews/design.json"
+        evidence.parent.mkdir(parents=True)
+        evidence.write_text(
+            json.dumps(
+                {
+                    "gate": "design",
+                    "status": "ready_for_review",
+                    "change_id": "sample-change",
+                    "current_commit": commit,
+                    "artifact_revisions": {"design": 2},
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
         result = {
             "current_state": "DESIGN_DRAFT",
             "target_state": "DESIGN_FROZEN",
@@ -178,12 +199,241 @@ class PhaseRouterTests(unittest.TestCase):
             result,
             actor="spec-review-agent",
             artifact_revision=2,
-            evidence_paths=["reviews/design.json"],
+            evidence_paths=[str(evidence)],
         )
         text = path.read_text(encoding="utf-8")
-        self.assertIn("DESIGN_DRAFT -> DESIGN_FROZEN", text)
-        self.assertIn("actor=spec-review-agent", text)
-        self.assertIn("revision=2", text)
+        record = json.loads(text.removeprefix("transition "))
+        self.assertEqual("DESIGN_DRAFT", record["current_state"])
+        self.assertEqual("DESIGN_FROZEN", record["target_state"])
+        self.assertEqual("spec-review-agent", record["actor"])
+        self.assertEqual(2, record["artifact_revision"])
+        self.assertEqual(commit, record["commit"])
+        self.assertRegex(record["evidence"][0]["sha256"], r"^[0-9a-f]{64}$")
+
+    def test_planned_route_advances_only_to_batches_running(self):
+        self.configure()
+        change = self.root / "docs/changes/sample-change"
+        change.mkdir(parents=True)
+        (change / "implement-design.md").write_text(design_text(revision=1), encoding="utf-8")
+        (change / "implement-plan.md").write_text(
+            plan_text(design_revision=1),
+            encoding="utf-8",
+        )
+        result = self.module.route_phase(self.root, "sample-change")
+        self.assertEqual("PLAN_READY", result["current_state"])
+        self.assertEqual("BATCHES_RUNNING", result["target_state"])
+
+    def test_router_rejects_unsafe_change_id(self):
+        with self.assertRaisesRegex(self.module.RoutePhaseError, "change_id must be a safe slug"):
+            self.module.route_phase(self.root, "../escape")
+
+    def prepared_transition(self):
+        self.configure()
+        change = self.root / "docs/changes/sample-change"
+        change.mkdir(parents=True)
+        (change / "implement-design.md").write_text(design_text(revision=2), encoding="utf-8")
+        commit = self.commit()
+        evidence = self.root / "reviews/evidence.json"
+        evidence.parent.mkdir(parents=True)
+        evidence.write_text(
+            json.dumps(
+                {
+                    "gate": "design",
+                    "status": "ready_for_review",
+                    "change_id": "sample-change",
+                    "current_commit": commit,
+                    "artifact_revisions": {"design": 2},
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        result = {
+            "current_state": "DESIGN_DRAFT",
+            "target_state": "DESIGN_FROZEN",
+            "task_type": "design",
+        }
+        return result, evidence
+
+    def test_record_transition_rejects_illegal_jump(self):
+        result, evidence = self.prepared_transition()
+        result["target_state"] = "BATCHES_REVIEWED"
+        with self.assertRaisesRegex(self.module.RoutePhaseError, "illegal state transition"):
+            self.module.record_transition(
+                self.root,
+                "sample-change",
+                result,
+                actor="spec-review-agent",
+                artifact_revision=2,
+                evidence_paths=[str(evidence)],
+            )
+
+    def test_record_transition_rejects_wrong_gate_owner(self):
+        result, evidence = self.prepared_transition()
+        with self.assertRaisesRegex(
+            self.module.RoutePhaseError,
+            "DESIGN_FROZEN transition actor must be spec-review-agent",
+        ):
+            self.module.record_transition(
+                self.root,
+                "sample-change",
+                result,
+                actor="implementation-agent",
+                artifact_revision=2,
+                evidence_paths=[str(evidence)],
+            )
+
+    def test_record_transition_rejects_missing_evidence(self):
+        result, _ = self.prepared_transition()
+        with self.assertRaisesRegex(self.module.RoutePhaseError, "evidence is required"):
+            self.module.record_transition(
+                self.root,
+                "sample-change",
+                result,
+                actor="spec-review-agent",
+                artifact_revision=2,
+                evidence_paths=[],
+            )
+
+    def test_record_transition_rejects_ledger_state_mismatch(self):
+        result, evidence = self.prepared_transition()
+        self.module.record_transition(
+            self.root,
+            "sample-change",
+            result,
+            actor="spec-review-agent",
+            artifact_revision=2,
+            evidence_paths=[str(evidence)],
+        )
+        stale = {
+            "current_state": "PLAN_READY",
+            "target_state": "BATCHES_RUNNING",
+            "task_type": "execute",
+        }
+        with self.assertRaisesRegex(
+            self.module.RoutePhaseError,
+            "ledger current state is DESIGN_FROZEN, got PLAN_READY",
+        ):
+            self.module.record_transition(
+                self.root,
+                "sample-change",
+                stale,
+                actor="tech-lead-agent",
+                artifact_revision=2,
+                evidence_paths=[str(evidence)],
+            )
+
+    def test_record_transition_rejects_newline_in_actor(self):
+        result, evidence = self.prepared_transition()
+        with self.assertRaisesRegex(self.module.RoutePhaseError, "actor contains invalid characters"):
+            self.module.record_transition(
+                self.root,
+                "sample-change",
+                result,
+                actor="spec-review-agent\nforged",
+                artifact_revision=2,
+                evidence_paths=[str(evidence)],
+            )
+
+    def test_record_transition_rejects_newline_in_evidence_path(self):
+        result, evidence = self.prepared_transition()
+        with self.assertRaisesRegex(
+            self.module.RoutePhaseError,
+            "evidence path contains invalid characters",
+        ):
+            self.module.record_transition(
+                self.root,
+                "sample-change",
+                result,
+                actor="spec-review-agent",
+                artifact_revision=2,
+                evidence_paths=[str(evidence) + "\nforged"],
+            )
+
+    def test_record_transition_rejects_unmaterialized_target_state(self):
+        self.configure()
+        commit = self.commit()
+        evidence = self.root / "reviews/design.json"
+        evidence.parent.mkdir(parents=True)
+        evidence.write_text(
+            json.dumps(
+                {
+                    "gate": "design",
+                    "status": "ready_for_review",
+                    "change_id": "sample-change",
+                    "current_commit": commit,
+                    "artifact_revisions": {"design": 2},
+                }
+            ),
+            encoding="utf-8",
+        )
+        result = {
+            "current_state": "DESIGN_DRAFT",
+            "target_state": "DESIGN_FROZEN",
+            "task_type": "design",
+        }
+        with self.assertRaisesRegex(
+            self.module.RoutePhaseError,
+            "target state DESIGN_FROZEN is not materialized",
+        ):
+            self.module.record_transition(
+                self.root,
+                "sample-change",
+                result,
+                actor="spec-review-agent",
+                artifact_revision=2,
+                evidence_paths=[str(evidence)],
+            )
+
+    def test_record_transition_rejects_stale_gate_evidence(self):
+        result, evidence = self.prepared_transition()
+        record = json.loads(evidence.read_text(encoding="utf-8"))
+        record["current_commit"] = "deadbeef"
+        evidence.write_text(json.dumps(record), encoding="utf-8")
+        with self.assertRaisesRegex(
+            self.module.RoutePhaseError,
+            "design gate evidence does not match current transition",
+        ):
+            self.module.record_transition(
+                self.root,
+                "sample-change",
+                result,
+                actor="spec-review-agent",
+                artifact_revision=2,
+                evidence_paths=[str(evidence)],
+            )
+
+    def test_cli_records_explicit_completed_transition(self):
+        result, evidence = self.prepared_transition()
+        process = subprocess.run(
+            [
+                "python3",
+                str(MODULE_PATH),
+                "--project-root",
+                str(self.root),
+                "--change-id",
+                "sample-change",
+                "--record",
+                "--from-state",
+                result["current_state"],
+                "--to-state",
+                result["target_state"],
+                "--task-type",
+                result["task_type"],
+                "--actor",
+                "spec-review-agent",
+                "--artifact-revision",
+                "2",
+                "--evidence",
+                str(evidence),
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(0, process.returncode, process.stderr)
+        ledger = self.root / ".spec-harness/runs/sample-change/progress.md"
+        self.assertTrue(ledger.is_file())
 
 
 if __name__ == "__main__":

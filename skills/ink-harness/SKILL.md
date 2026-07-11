@@ -174,6 +174,9 @@ python3 <skill-root>/scripts/route_phase.py \
   --project-root <root> \
   --change-id <change-id> \
   --record \
+  --from-state <previous-state> \
+  --to-state <materialized-state> \
+  --task-type <phase> \
   --actor <gate-owner> \
   --artifact-revision <revision> \
   --evidence <evidence-path>

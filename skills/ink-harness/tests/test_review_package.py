@@ -41,10 +41,7 @@ class ReviewPackageTests(unittest.TestCase):
         self.design_path = self.change_root / "implement-design.md"
         self.plan_path = self.change_root / "implement-plan.md"
         self.design_path.write_text(design_text(revision=2), encoding="utf-8")
-        self.plan_path.write_text(
-            plan_text(design_revision=2).replace("design_revision: 2", "design_revision: 2\nrevision: 3", 1),
-            encoding="utf-8",
-        )
+        self.plan_path.write_text(plan_text(design_revision=2, revision=3), encoding="utf-8")
         self.config_path = self.root / ".spec-harness/project.yaml"
         self.config_path.parent.mkdir(parents=True)
         config = valid_config()
