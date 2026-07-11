@@ -234,6 +234,16 @@ class ArtifactValidationTests(unittest.TestCase):
             self.plan_module.validate_plan(plan, design),
         )
 
+    def test_plan_requires_positive_revision(self):
+        design = self.root / "implement-design.md"
+        plan = self.root / "implement-plan.md"
+        design.write_text(design_text(), encoding="utf-8")
+        plan.write_text(plan_text(), encoding="utf-8")
+        self.assertIn(
+            "revision: plan requires a positive revision",
+            self.plan_module.validate_plan(plan, design),
+        )
+
     def test_plan_rejects_missing_acceptance_mapping(self):
         self.assertIsNotNone(self.plan_module, "validate_plan.py must exist")
         design = self.root / "implement-design.md"

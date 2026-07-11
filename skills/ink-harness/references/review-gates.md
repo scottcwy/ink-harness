@@ -54,6 +54,18 @@ Exit: ordinary Batch may auto-merge; high-risk Batch waits for human merge appro
 
 Build review packages from the validated effective project adapter. It is the only authority for required checks, gate owners, and project-added high-risk categories.
 
+Review input must provide repository-local `implement-design.md` and, for Batch or Integration Gate, `implement-plan.md`. The package reads current `change_id` and revisions from those files and hashes their contents. Caller-declared revisions are accepted only when they exactly match the files.
+
+Approval paths must point to YAML records with:
+
+- `decision: approved`
+- non-empty `actor`, `role`, and ISO-8601 `approved_at`
+- the matching `change_id`
+- `artifact_revisions` matching the reviewed Design and, when applicable, Plan
+- `risks` listing every high-risk category covered by a human approval
+
+Product approval uses role `product-approver`. High-risk merge approval uses role `human-approver`. Free-form approval notes are not approval evidence.
+
 ## Findings
 
 Classify findings as blocking or non-blocking. A blocking finding prevents the gate from passing. Fixes must be reviewed again by the gate owner; a fix report is not approval.

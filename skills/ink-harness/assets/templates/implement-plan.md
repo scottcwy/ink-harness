@@ -2,6 +2,7 @@
 status: planned
 change_id: example-change
 design_revision: 1
+revision: 1
 ---
 
 # Example Change Implementation Plan

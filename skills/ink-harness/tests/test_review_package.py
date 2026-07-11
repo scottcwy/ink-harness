@@ -8,6 +8,7 @@ from pathlib import Path
 import yaml
 
 from test_config import valid_config
+from test_artifacts import design_text, plan_text
 
 
 SKILL_ROOT = Path(__file__).resolve().parents[1]
@@ -33,6 +34,17 @@ class ReviewPackageTests(unittest.TestCase):
         (self.root / "docs/product").mkdir(parents=True)
         (self.root / "docs/system/adr").mkdir(parents=True)
         (self.root / "docs/changes").mkdir(parents=True)
+        (self.root / "docs/product/PRODUCT.md").write_text("# Product\n", encoding="utf-8")
+        (self.root / "docs/system/SYSTEM.md").write_text("# System\n", encoding="utf-8")
+        self.change_root = self.root / "docs/changes/sample-change"
+        self.change_root.mkdir()
+        self.design_path = self.change_root / "implement-design.md"
+        self.plan_path = self.change_root / "implement-plan.md"
+        self.design_path.write_text(design_text(revision=2), encoding="utf-8")
+        self.plan_path.write_text(
+            plan_text(design_revision=2).replace("design_revision: 2", "design_revision: 2\nrevision: 3", 1),
+            encoding="utf-8",
+        )
         self.config_path = self.root / ".spec-harness/project.yaml"
         self.config_path.parent.mkdir(parents=True)
         config = valid_config()
@@ -85,15 +97,37 @@ class ReviewPackageTests(unittest.TestCase):
             "approvals": {},
             "project_root": str(self.root),
             "project_config": str(self.config_path),
-            "artifact_revisions": {"design": 1, "plan": 1},
+            "design_path": str(self.design_path),
+            "plan_path": str(self.plan_path),
+            "artifact_revisions": None,
             "blocking_findings": [],
         }
         payload.update(overrides)
         return self.module.build_review_package(**payload)
 
-    def approval(self, name):
-        path = self.root / f"{name}-approval.md"
-        path.write_text(f"approved by {name}\n", encoding="utf-8")
+    def approval(
+        self,
+        name,
+        *,
+        role=None,
+        change_id="sample-change",
+        design_revision=2,
+        plan_revision=3,
+        risks=None,
+    ):
+        path = self.root / f"{name}-approval.yaml"
+        record = {
+            "decision": "approved",
+            "actor": f"{name}-owner",
+            "role": role or f"{name}-approver",
+            "approved_at": "2026-07-11T12:05:00Z",
+            "change_id": change_id,
+            "artifact_revisions": {"design": design_revision},
+            "risks": risks or [],
+        }
+        if plan_revision is not None:
+            record["artifact_revisions"]["plan"] = plan_revision
+        path.write_text(yaml.safe_dump(record), encoding="utf-8")
         return str(path)
 
     def test_design_package_requires_product_approval(self):
@@ -243,6 +277,100 @@ class ReviewPackageTests(unittest.TestCase):
         package = self.build()
         digest = package["evidence"]["tests"]["sha256"]
         self.assertRegex(digest, r"^[0-9a-f]{64}$")
+
+    def test_artifact_revisions_are_read_from_current_files(self):
+        package = self.build()
+        self.assertEqual({"design": 2, "plan": 3}, package["artifact_revisions"])
+
+    def test_rejects_caller_declared_artifact_revision(self):
+        with self.assertRaisesRegex(
+            self.module.ReviewPackageError,
+            "artifact_revisions must match current artifact files",
+        ):
+            self.build(artifact_revisions={"design": 999, "plan": 999})
+
+    def test_rejects_non_string_evidence_command(self):
+        invalid = self.evidence()
+        invalid["tests"]["command"] = False
+        with self.assertRaisesRegex(
+            self.module.ReviewPackageError,
+            "evidence tests command must be a non-empty string",
+        ):
+            self.build(evidence=invalid)
+
+    def test_rejects_non_string_evidence_scope(self):
+        invalid = self.evidence()
+        invalid["tests"]["scope"] = 42
+        with self.assertRaisesRegex(
+            self.module.ReviewPackageError,
+            "evidence tests scope must be a non-empty string",
+        ):
+            self.build(evidence=invalid)
+
+    def test_rejects_unstructured_product_approval(self):
+        path = self.root / "product-approval.txt"
+        path.write_text("approved\n", encoding="utf-8")
+        with self.assertRaisesRegex(
+            self.module.ReviewPackageError,
+            "product approval record",
+        ):
+            self.build(
+                gate="design",
+                implementer=None,
+                reviewer="spec-review-agent",
+                evidence={},
+                approvals={"product": str(path)},
+            )
+
+    def test_rejects_product_approval_for_wrong_change(self):
+        with self.assertRaisesRegex(
+            self.module.ReviewPackageError,
+            "product approval record change_id must be sample-change",
+        ):
+            self.build(
+                gate="design",
+                implementer=None,
+                reviewer="spec-review-agent",
+                evidence={},
+                approvals={"product": self.approval("product", change_id="other-change")},
+            )
+
+    def test_rejects_human_approval_for_wrong_revision(self):
+        with self.assertRaisesRegex(
+            self.module.ReviewPackageError,
+            "human approval record plan revision must be 3",
+        ):
+            self.build(
+                gate="integration",
+                reviewer="tech-lead-agent",
+                risks=["payment"],
+                approvals={
+                    "human": self.approval(
+                        "human",
+                        role="human-approver",
+                        plan_revision=2,
+                        risks=["payment"],
+                    )
+                },
+            )
+
+    def test_rejects_human_approval_without_required_risk(self):
+        with self.assertRaisesRegex(
+            self.module.ReviewPackageError,
+            "human approval record does not cover risk payment",
+        ):
+            self.build(
+                gate="integration",
+                reviewer="tech-lead-agent",
+                risks=["payment"],
+                approvals={
+                    "human": self.approval(
+                        "human",
+                        role="human-approver",
+                        risks=["security"],
+                    )
+                },
+            )
 
 
 if __name__ == "__main__":

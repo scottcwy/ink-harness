@@ -13,7 +13,13 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from common import deep_merge, load_yaml, secret_key_errors, secret_value_errors
+from common import (
+    deep_merge,
+    load_yaml,
+    parse_markdown_artifact,
+    secret_key_errors,
+    secret_value_errors,
+)
 from validate_config import validate_project_config
 
 
@@ -31,6 +37,114 @@ class ReviewPackageError(ValueError):
     pass
 
 
+def _project_file(root, path, label):
+    candidate = Path(path)
+    resolved = candidate.resolve() if candidate.is_absolute() else (root / candidate).resolve()
+    try:
+        resolved.relative_to(root)
+    except ValueError as error:
+        raise ReviewPackageError(f"{label} path must be inside project root") from error
+    if not resolved.is_file():
+        raise ReviewPackageError(f"{label} path does not exist")
+    return resolved
+
+
+def _artifact_state(root, design_path, plan_path, gate):
+    design_file = _project_file(root, design_path, "design artifact")
+    try:
+        design, _, _ = parse_markdown_artifact(design_file)
+    except (OSError, ValueError) as error:
+        raise ReviewPackageError(f"design artifact: {error}") from error
+    change_id = design.get("change_id")
+    design_revision = design.get("revision")
+    if not isinstance(change_id, str) or not change_id.strip():
+        raise ReviewPackageError("design artifact change_id is required")
+    if design.get("status") != "frozen":
+        raise ReviewPackageError("design artifact must be frozen")
+    if not isinstance(design_revision, int) or design_revision < 1:
+        raise ReviewPackageError("design artifact revision is required")
+
+    revisions = {"design": design_revision}
+    paths = {"design": str(design_file)}
+    hashes = {"design": hashlib.sha256(design_file.read_bytes()).hexdigest()}
+    if gate in {"batch", "integration"}:
+        if not plan_path:
+            raise ReviewPackageError("plan artifact path is required")
+        plan_file = _project_file(root, plan_path, "plan artifact")
+        try:
+            plan, _, _ = parse_markdown_artifact(plan_file)
+        except (OSError, ValueError) as error:
+            raise ReviewPackageError(f"plan artifact: {error}") from error
+        plan_revision = plan.get("revision")
+        if plan.get("change_id") != change_id:
+            raise ReviewPackageError(f"plan artifact change_id must be {change_id}")
+        if plan.get("design_revision") != design_revision:
+            raise ReviewPackageError(
+                f"plan artifact design_revision must be {design_revision}"
+            )
+        if not isinstance(plan_revision, int) or plan_revision < 1:
+            raise ReviewPackageError("plan artifact revision is required")
+        revisions["plan"] = plan_revision
+        paths["plan"] = str(plan_file)
+        hashes["plan"] = hashlib.sha256(plan_file.read_bytes()).hexdigest()
+    return change_id, revisions, paths, hashes
+
+
+def _approval_record(root, path, label, role, change_id, revisions, required_risks=()):
+    approval_file = _project_file(root, path, f"{label} approval")
+    try:
+        record = load_yaml(approval_file)
+    except (OSError, ValueError) as error:
+        raise ReviewPackageError(f"{label} approval record: {error}") from error
+    errors = secret_key_errors(record)
+    errors.extend(secret_value_errors(record))
+    if errors:
+        raise ReviewPackageError(f"{label} approval record {errors[0]}")
+    for field in ("actor", "role", "approved_at", "change_id", "decision"):
+        value = record.get(field)
+        if not isinstance(value, str) or not value.strip():
+            raise ReviewPackageError(
+                f"{label} approval record {field} must be a non-empty string"
+            )
+    if record["decision"] != "approved":
+        raise ReviewPackageError(f"{label} approval record decision must be approved")
+    if record["role"] != role:
+        raise ReviewPackageError(f"{label} approval record role must be {role}")
+    if record["change_id"] != change_id:
+        raise ReviewPackageError(
+            f"{label} approval record change_id must be {change_id}"
+        )
+    try:
+        datetime.fromisoformat(record["approved_at"].replace("Z", "+00:00"))
+    except ValueError as error:
+        raise ReviewPackageError(
+            f"{label} approval record approved_at must be ISO-8601"
+        ) from error
+    record_revisions = record.get("artifact_revisions")
+    if not isinstance(record_revisions, dict):
+        raise ReviewPackageError(f"{label} approval record artifact_revisions must be a mapping")
+    for artifact, revision in revisions.items():
+        if record_revisions.get(artifact) != revision:
+            raise ReviewPackageError(
+                f"{label} approval record {artifact} revision must be {revision}"
+            )
+    covered_risks = record.get("risks")
+    if not isinstance(covered_risks, list) or not all(
+        isinstance(risk, str) and risk for risk in covered_risks
+    ):
+        raise ReviewPackageError(f"{label} approval record risks must be a string list")
+    for risk in required_risks:
+        if risk not in covered_risks:
+            raise ReviewPackageError(
+                f"{label} approval record does not cover risk {risk}"
+            )
+    return {
+        "path": str(approval_file),
+        "record": record,
+        "sha256": hashlib.sha256(approval_file.read_bytes()).hexdigest(),
+    }
+
+
 def build_review_package(
     *,
     gate,
@@ -42,8 +156,10 @@ def build_review_package(
     approvals,
     project_root,
     project_config,
-    artifact_revisions,
     blocking_findings,
+    design_path,
+    plan_path=None,
+    artifact_revisions=None,
 ):
     if gate not in {"design", "batch", "integration"}:
         raise ReviewPackageError("gate must be design, batch, or integration")
@@ -62,6 +178,11 @@ def build_review_package(
         raise ReviewPackageError("project root must be a Git repository with a commit")
     if current_commit != head.stdout.strip():
         raise ReviewPackageError("current_commit must equal repository HEAD")
+    change_id, current_revisions, artifact_paths, artifact_hashes = _artifact_state(
+        root, design_path, plan_path, gate
+    )
+    if artifact_revisions is not None and artifact_revisions != current_revisions:
+        raise ReviewPackageError("artifact_revisions must match current artifact files")
     try:
         base_config = load_yaml(project_config)
         local_path = root / ".spec-harness/local.yaml"
@@ -108,15 +229,8 @@ def build_review_package(
         raise ReviewPackageError(secret_errors[0])
     if blocking_findings:
         raise ReviewPackageError("blocking findings must be resolved")
-    if not isinstance(artifact_revisions.get("design"), int) or artifact_revisions["design"] < 1:
-        raise ReviewPackageError("design artifact revision is required")
-    if gate in {"batch", "integration"}:
-        if not isinstance(artifact_revisions.get("plan"), int) or artifact_revisions["plan"] < 1:
-            raise ReviewPackageError("plan artifact revision is required")
     if gate == "design" and not approvals.get("product"):
         raise ReviewPackageError("design gate requires product approval")
-    if gate == "design" and not Path(approvals["product"]).is_file():
-        raise ReviewPackageError("product approval path does not exist")
     if gate in {"batch", "integration"}:
         for required in required_checks:
             if required not in evidence:
@@ -135,28 +249,52 @@ def build_review_package(
             if record.get("exit_status") != 0:
                 raise ReviewPackageError(f"evidence {name} exit_status must be 0")
             for field in ("timestamp", "command", "scope"):
-                if not record.get(field):
-                    raise ReviewPackageError(f"evidence {name} {field} is required")
+                value = record.get(field)
+                if not isinstance(value, str) or not value.strip():
+                    raise ReviewPackageError(
+                        f"evidence {name} {field} must be a non-empty string"
+                    )
             try:
                 datetime.fromisoformat(record["timestamp"].replace("Z", "+00:00"))
             except ValueError as error:
                 raise ReviewPackageError(f"evidence {name} timestamp must be ISO-8601") from error
 
     high_risk = HIGH_RISK_CATEGORIES | set(project_high_risk)
+    required_human_risks = []
     for risk in risks:
         if gate == "integration" and risk in high_risk and not approvals.get("human"):
             raise ReviewPackageError(f"{risk} risk requires human approval")
-    if gate == "integration" and approvals.get("human") and not Path(approvals["human"]).is_file():
-        raise ReviewPackageError("human approval path does not exist")
+        if gate == "integration" and risk in high_risk:
+            required_human_risks.append(risk)
+
+    normalized_approvals = {}
+    if approvals.get("product"):
+        normalized_approvals["product"] = _approval_record(
+            root,
+            approvals["product"],
+            "product",
+            "product-approver",
+            change_id,
+            {"design": current_revisions["design"]},
+        )
+    if approvals.get("human"):
+        normalized_approvals["human"] = _approval_record(
+            root,
+            approvals["human"],
+            "human",
+            "human-approver",
+            change_id,
+            current_revisions,
+            required_human_risks,
+        )
 
     normalized_evidence = deepcopy(evidence)
     for name, record in normalized_evidence.items():
         if isinstance(record, dict) and record.get("path") and Path(record["path"]).is_file():
             record["sha256"] = hashlib.sha256(Path(record["path"]).read_bytes()).hexdigest()
-    approval_hashes = {}
-    for name, path in approvals.items():
-        if isinstance(path, str) and Path(path).is_file():
-            approval_hashes[name] = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    approval_hashes = {
+        name: approval["sha256"] for name, approval in normalized_approvals.items()
+    }
 
     return {
         "gate": gate,
@@ -164,11 +302,14 @@ def build_review_package(
         "implementer": implementer,
         "reviewer": reviewer,
         "risks": sorted(set(risks)),
-        "approvals": approvals,
+        "approvals": normalized_approvals,
         "evidence": normalized_evidence,
         "required_checks": required_checks,
         "role_owners": role_owners,
-        "artifact_revisions": artifact_revisions,
+        "artifact_revisions": current_revisions,
+        "artifact_paths": artifact_paths,
+        "artifact_hashes": artifact_hashes,
+        "change_id": change_id,
         "approval_hashes": approval_hashes,
         "blocking_findings": blocking_findings,
         "project_high_risk": sorted(set(project_high_risk)),

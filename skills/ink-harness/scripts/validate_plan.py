@@ -111,6 +111,8 @@ def validate_plan(plan_path, design_path):
         errors.append("artifact: unresolved example token")
     if plan_metadata.get("status") not in ALLOWED_STATES:
         errors.append("status: expected planned, in_progress, blocked, verified, or merged")
+    if not isinstance(plan_metadata.get("revision"), int) or plan_metadata["revision"] < 1:
+        errors.append("revision: plan requires a positive revision")
     expected_revision = design_metadata.get("revision")
     actual_revision = plan_metadata.get("design_revision")
     if actual_revision != expected_revision:

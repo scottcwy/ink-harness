@@ -161,7 +161,7 @@ python3 <skill-root>/scripts/build_review_package.py \
 
 Reviewer reports do not replace fresh command evidence.
 
-The review input names the project root and validated project adapter. Required checks, gate owners, and high-risk categories are derived from that adapter; do not pass caller-invented substitutes.
+The review input names the project root, validated project adapter, repository-local Design path, and Plan path for Batch or Integration Gate. The builder reads and hashes current artifact revisions. Required checks, gate owners, and high-risk categories are derived from the adapter; do not pass caller-invented substitutes. Approval evidence must follow [references/review-gates.md](references/review-gates.md).
 
 ## Resume
 
