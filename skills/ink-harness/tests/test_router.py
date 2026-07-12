@@ -15,6 +15,7 @@ from test_config import valid_config
 SKILL_ROOT = Path(__file__).resolve().parents[1]
 MODULE_PATH = SKILL_ROOT / "scripts" / "route_phase.py"
 BUILDER_PATH = SKILL_ROOT / "scripts" / "build_review_package.py"
+COMMON_PATH = SKILL_ROOT / "scripts" / "common.py"
 
 
 def load_router():
@@ -39,6 +40,10 @@ class PhaseRouterTests(unittest.TestCase):
     def setUp(self):
         self.module = load_router()
         self.builder = load_builder()
+        spec = importlib.util.spec_from_file_location("ink_harness_common_for_router", COMMON_PATH)
+        self.common = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(self.common)
         self.tempdir = tempfile.TemporaryDirectory()
         self.root = Path(self.tempdir.name)
 
@@ -199,6 +204,18 @@ class PhaseRouterTests(unittest.TestCase):
         )
         commit = self.approve_existing_design(revision=1)
         package = self.batch_gate_evidence(commit)
+        with self.common.repository_state_lock(self.root):
+            self.common.write_binding_registry(
+                self.root,
+                [
+                    {
+                        "change_id": "sample-change",
+                        "batch_id": "B-01",
+                        "worktree": str(self.root / ".worktrees/B-01"),
+                        "branch": "codex/B-01",
+                    }
+                ],
+            )
         self.module.record_batch_completion(
             self.root,
             "sample-change",
@@ -208,6 +225,8 @@ class PhaseRouterTests(unittest.TestCase):
         result = self.module.route_phase(self.root, "sample-change")
         self.assertEqual("resume", result["task_type"])
         self.assertEqual(["B-01"], result["completed_batches"])
+        with self.common.repository_state_lock(self.root):
+            self.assertEqual([], self.common.load_binding_registry(self.root))
 
     def test_merged_plan_ignores_old_progress_ledger(self):
         self.assertIsNotNone(self.module, "route_phase.py must exist")

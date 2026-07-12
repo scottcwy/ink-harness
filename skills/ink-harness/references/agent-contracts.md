@@ -46,7 +46,7 @@ Codex validates the complete commit series and returns substantive findings to t
 
 ### Minipowers Method Adapter
 
-Minipowers may supply brainstorming, TDD, debugging, verification, implementer, and reviewer methods for an active Change. It never owns the lifecycle. One Batch maps to one Minipowers Implementation Task, worktree, branch, agent, and PR. The Tech Lead alone validates independence and schedules parallel Batches.
+The Adapter may apply Minipowers-style questioning and self-review, plus Minipowers TDD, debugging, verification, implementer, and reviewer methods for an active Change. Do not activate the full Minipowers brainstorming Skill. Minipowers never owns the lifecycle. One Batch maps to one Minipowers Implementation Task, worktree, branch, agent, and PR. The Tech Lead alone validates independence and schedules parallel Batches.
 
 Minipowers control skills, `.git/sdd` ledger, worktree fallback, and finish flow are disabled. Minipowers reports and review findings remain auxiliary until the configured independent Code Review Agent and Ink-Harness Batch Gate pass.
 

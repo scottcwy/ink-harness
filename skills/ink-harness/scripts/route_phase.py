@@ -12,7 +12,13 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from common import deep_merge, load_yaml, parse_markdown_artifact
+from common import (
+    deep_merge,
+    load_yaml,
+    parse_markdown_artifact,
+    release_repository_binding,
+    repository_state_lock,
+)
 from build_review_package import (
     ReviewPackageError,
     validate_review_package,
@@ -404,8 +410,10 @@ def record_batch_completion(project_root, change_id, batch_id, review_package):
             "sha256": hashlib.sha256(package_path.read_bytes()).hexdigest(),
         },
     }
-    with path.open("a", encoding="utf-8") as handle:
-        handle.write(f"batch-complete {json.dumps(record, sort_keys=True)}\n")
+    with repository_state_lock(root):
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(f"batch-complete {json.dumps(record, sort_keys=True)}\n")
+        release_repository_binding(root, change_id, batch_id)
     return path
 
 
@@ -503,8 +511,14 @@ def record_transition(
         "evidence": normalized_evidence,
     }
     line = f"transition {json.dumps(record, sort_keys=True)}\n"
-    with path.open("a", encoding="utf-8") as handle:
-        handle.write(line)
+    with repository_state_lock(root):
+        locked_state = _last_transition_state(root, path)
+        if locked_state is not None and locked_state != current_state:
+            raise RoutePhaseError(
+                f"ledger current state is {locked_state}, got {current_state}"
+            )
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(line)
     return path
 
 

@@ -1,5 +1,10 @@
+from contextlib import contextmanager
+import fcntl
 import json
+import os
 import re
+import subprocess
+import tempfile
 from copy import deepcopy
 from pathlib import Path
 
@@ -11,6 +16,82 @@ SECRET_VALUE_PATTERN = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----|\bBearer\s+[A-Za-z0-9._-]{8,}|\b(?:sk|ghp|github_pat|xox[baprs])[-_][A-Za-z0-9_-]{8,}",
     re.IGNORECASE,
 )
+
+
+@contextmanager
+def repository_state_lock(project_root):
+    lock_path = repository_state_dir(project_root) / ".state.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("a+b") as handle:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+def repository_state_dir(project_root):
+    root = Path(project_root).resolve()
+    result = subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "--git-common-dir"],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        raise ValueError("project root must be a Git repository")
+    common_dir = Path(result.stdout.strip())
+    if not common_dir.is_absolute():
+        common_dir = root / common_dir
+    return common_dir.resolve() / "ink-harness"
+
+
+def binding_registry_path(project_root):
+    return repository_state_dir(project_root) / "bindings.json"
+
+
+def load_binding_registry(project_root):
+    path = binding_registry_path(project_root)
+    if not path.is_file():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise ValueError("repository binding registry is invalid") from error
+    bindings = data.get("bindings") if isinstance(data, dict) else None
+    if not isinstance(bindings, list) or not all(isinstance(item, dict) for item in bindings):
+        raise ValueError("repository binding registry is invalid")
+    return bindings
+
+
+def write_binding_registry(project_root, bindings):
+    path = binding_registry_path(project_root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps(
+        {"version": 1, "bindings": bindings},
+        ensure_ascii=True,
+        indent=2,
+        sort_keys=True,
+    ) + "\n"
+    descriptor, temp_name = tempfile.mkstemp(prefix=".bindings-", dir=path.parent)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(payload)
+        os.replace(temp_name, path)
+    except Exception:
+        Path(temp_name).unlink(missing_ok=True)
+        raise
+
+
+def release_repository_binding(project_root, change_id, batch_id):
+    bindings = load_binding_registry(project_root)
+    remaining = [
+        item
+        for item in bindings
+        if not (item.get("change_id") == change_id and item.get("batch_id") == batch_id)
+    ]
+    if remaining != bindings:
+        write_binding_registry(project_root, remaining)
 
 
 def load_yaml(path):
