@@ -44,6 +44,12 @@ Codex Tech Lead creates and owns the dedicated worktree and feature branch. Open
 
 Codex validates the complete commit series and returns substantive findings to the same worktree for a new repair commit. Accepted commits integrate only into the current Codex feature branch or Ink-Harness integration branch. The independent Code Review Agent still owns Batch Gate, and the Tech Lead still owns Integration Gate and any later user-authorized main-branch integration.
 
+### Minipowers Method Adapter
+
+Minipowers may supply brainstorming, TDD, debugging, verification, implementer, and reviewer methods for an active Change. It never owns the lifecycle. One Batch maps to one Minipowers Implementation Task, worktree, branch, agent, and PR. The Tech Lead alone validates independence and schedules parallel Batches.
+
+Minipowers control skills, `.git/sdd` ledger, worktree fallback, and finish flow are disabled. Minipowers reports and review findings remain auxiliary until the configured independent Code Review Agent and Ink-Harness Batch Gate pass.
+
 ## Code Review Agent
 
 Owns only Batch Gate.

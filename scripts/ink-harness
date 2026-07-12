@@ -13,6 +13,7 @@ COMMANDS = {
     "validate-plan": "validate_plan.py",
     "route": "route_phase.py",
     "review-package": "build_review_package.py",
+    "minipowers-brief": "build_minipowers_task_brief.py",
 }
 
 

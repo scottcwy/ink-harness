@@ -1,8 +1,8 @@
 ---
-status: planned
+status: in_progress
 change_id: minipowers-adapter
 design_revision: 1
-revision: 1
+revision: 2
 ---
 
 # Minipowers Adapter Implementation Plan
@@ -22,6 +22,7 @@ id: B-01
 parallel_group: null
 depends_on: []
 files:
+  - .codex-plugin/plugin.json
   - docs/changes/minipowers-adapter/implement-design.md
   - docs/changes/minipowers-adapter/implement-plan.md
   - scripts/ink-harness

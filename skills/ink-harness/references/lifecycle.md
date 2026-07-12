@@ -84,6 +84,8 @@ On resume:
 
 Conversation summaries and agent memory are hints, not durable state.
 
+Minipowers task reports, `.git/sdd/progress.md`, and finishing state are also hints, not durable Ink-Harness state. Resume only from the Ink ledger, validated Gate packages, evidence hashes, Git ancestry, and pull-request state.
+
 ## Rollback State
 
 Pure code changes default to a revert pull request. Stateful changes must record compatibility windows, rollback steps, and recovery evidence before Integration Gate.

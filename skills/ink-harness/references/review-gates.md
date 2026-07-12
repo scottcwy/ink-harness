@@ -38,6 +38,8 @@ Exit: Batch is eligible for serialized integration.
 
 The Code Review Agent cannot redefine frozen behavior or modify the Design to match the implementation.
 
+A Code Review Agent may use the Minipowers task-reviewer rubric, but its findings are inputs rather than Gate state. It must additionally verify Ink Acceptance Criteria, file and interface ownership, Code Necessity, Verification Matrix decisions, documentation impact, safety checks, command evidence, and role separation before Ink-Harness builds the formal Batch Gate package.
+
 ## Integration Gate
 
 Owner: Tech Lead Agent.

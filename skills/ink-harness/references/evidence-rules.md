@@ -35,6 +35,8 @@ Do not invent a local shared secret or HMAC: project rules forbid secrets in har
 
 Resumable Batch completion uses a `batch-complete` JSON Line that binds the Batch ID and reachable commit to a Batch Gate package path and SHA-256. Legacy free-form `review clean` text, missing packages, changed packages, or changed command evidence do not mark a Batch complete.
 
+When the Minipowers Adapter is active, store its task brief, implementation report, diff, findings, raw logs, and review package under `.spec-harness/runs/<change>/batches/<batch>/`. Minipowers prose, self-review, `.git/sdd` files, and task-review verdicts are not fresh evidence and never mark a Batch complete.
+
 ## Pre-Merge Gate
 
 Target: p95 under 10 minutes.

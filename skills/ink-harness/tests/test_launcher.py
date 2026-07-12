@@ -19,6 +19,7 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(0, result.returncode)
         self.assertIn("validate-config", result.stdout)
         self.assertIn("review-package", result.stdout)
+        self.assertIn("minipowers-brief", result.stdout)
 
     def test_subcommand_delegates_to_script_help(self):
         self.assertTrue(LAUNCHER.exists(), "root launcher must exist")
