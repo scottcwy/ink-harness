@@ -1,15 +1,15 @@
 ---
-status: in_progress
+status: verified
 change_id: minipowers-adapter
-design_revision: 1
-revision: 2
+design_revision: 2
+revision: 4
 ---
 
 # Minipowers Adapter Implementation Plan
 
 ## Source
 
-Implements frozen `implement-design.md` revision 1.
+Implements frozen `implement-design.md` revision 2.
 
 ## Dependency Graph
 
@@ -32,9 +32,12 @@ files:
   - skills/ink-harness/references/evidence-rules.md
   - skills/ink-harness/references/review-gates.md
   - skills/ink-harness/references/lifecycle.md
+  - skills/ink-harness/scripts/common.py
   - skills/ink-harness/scripts/build_minipowers_task_brief.py
+  - skills/ink-harness/scripts/route_phase.py
   - skills/ink-harness/tests/test_minipowers_adapter.py
   - skills/ink-harness/tests/test_launcher.py
+  - skills/ink-harness/tests/test_router.py
 interfaces:
   - ink-harness minipowers-brief CLI
   - Minipowers Adapter contract
@@ -44,7 +47,11 @@ config_changes: []
 config_dependencies: []
 acceptance_criteria: [AC-MP-01, AC-MP-02, AC-MP-03, AC-MP-04, AC-MP-05, AC-MP-06, AC-MP-07, AC-MP-08]
 order_independent: true
-execution: {}
+execution:
+  pr: "not_applicable: local repository has no remote"
+  commit: 35bc5e8
+  review: "independent Code Review Agent approved; no Critical, Important, or Minor findings"
+  ci: "local Pre-Merge Gate: 149 tests, compileall, Design/Plan/Skill/Plugin validators, diff-check"
 ```
 
 ### Goal
@@ -68,7 +75,7 @@ Modify only the Ink-Harness plugin files listed in Batch metadata. Treat `/Users
 
 ### Interfaces
 
-Add `ink-harness minipowers-brief --project-root <root> --change-id <id> --batch-id <id> [--output <path>]`. Output one Markdown brief under the Ink run directory by default.
+Add `ink-harness minipowers-brief --project-root <root> --change-id <id> --batch-id <id> --worktree <absolute-path> --implementation-agent <agent-id>`. Create one immutable Markdown brief at the canonical Ink Batch run path. Identical rebuilds are idempotent; rebinding and cross-Batch worktree or branch reuse are rejected. Brief creation and lifecycle ledger writes share a lock and active-binding registry under Git's common directory, so linked worktrees coordinate through one repository-level critical section without dirtying project worktrees. Batch completion releases its registry binding.
 
 ### Verification
 
@@ -84,7 +91,7 @@ Low-risk pure plugin change. Roll back with a revert commit and reinstall the pr
 
 ### Execution Record
 
-Not started.
+Implementation completed in commit `35bc5e8` on `codex/minipowers-adapter`. TDD covered task-brief generation, immutable Batch binding, repository-common locking and registry coordination across linked worktrees, dependency and lifecycle checks, failure rollback, and Batch completion release. Independent Code Review Agent approved the final diff with no remaining findings. The repository has no Git remote, so no remote PR can be created.
 
 ## Final Integration Gate
 
