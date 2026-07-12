@@ -45,6 +45,18 @@ Do not activate these Minipowers control flows in Harness mode:
 - `finishing-a-development-branch`
 - `.git/sdd` progress, briefs, reports, or review packages
 
+## TDD And Final Verification
+
+TDD is the development feedback loop. An applicable behavior change still requires observing RED before implementation, GREEN afterward, and keeping tests green through REFACTOR.
+
+Intermediate RED, GREEN, REFACTOR, and debugging output is transient by default. It may be summarized in `implementation-report.md` when it explains a decision, failure, or handoff, but it is not Gate evidence and does not need a durable raw log for every iteration.
+
+Only final current-commit required checks are authoritative Gate evidence. The Verification Matrix is a coverage mapping, not a separate executable suite. Build one deduplicated final required-check execution set from the Verification Matrix mappings and configured Pre-Merge required checks.
+
+Each unique command runs once on the final commit, and one result may satisfy multiple Acceptance Criteria or required-check mappings when its scope covers them. Do not rerun an unchanged final-commit command merely because it appears in both sources. Rerun when the evidence commit or integration head changes.
+
+Minipowers verification-before-completion uses that same final Ink verification run. Do not run a second parallel suite solely to satisfy Minipowers. A final check may repeat a command used during GREEN before the final commit existed; that overlap is intentional because only the final run is bound to the reviewed commit.
+
 ## Execution Unit
 
 One Ink Batch maps to one Minipowers Implementation Task, one worktree, one feature branch, one Implementation Agent, and one pull request. Ink-Harness creates the worktree and branch. A worktree failure produces `BATCH_BLOCKED`; never fall back to the current workspace.
@@ -77,13 +89,13 @@ Store auxiliary Minipowers material under:
 Use:
 
 - `task-brief.md`
-- `implementation-report.md`
+- `implementation-report.md` for optional development summaries
 - `review.diff`
 - `review-findings.md`
-- `evidence/*.log`
+- `evidence/*.log` for final required-check output
 - `batch-review-package.json`
 
-Minipowers reports and diffs are navigation aids, not Gate evidence. Command evidence must still include the current commit, ISO timestamp, exit status, raw output path, and scope. Only the Ink-Harness Batch Gate package and hashed `batch-complete` record establish completion.
+Minipowers reports, development summaries, and diffs are navigation aids, not Gate evidence. Command evidence must still include the current commit, ISO timestamp, exit status, raw output path, and scope. Only the final configured required checks enter the formal evidence mapping. Only the Ink-Harness Batch Gate package and hashed `batch-complete` record establish completion.
 
 Resume ignores Minipowers memory and `.git/sdd`. Trust Ink-Harness Git ancestry, canonical artifacts, PR state, review packages, evidence hashes, and progress ledger.
 
