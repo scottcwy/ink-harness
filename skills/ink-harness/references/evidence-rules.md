@@ -11,6 +11,18 @@ Choose layers by risk:
 
 Not every Batch adds every layer. An applicable skipped layer requires a written reason in the Plan and PR Contract.
 
+## Development Feedback And Gate Evidence
+
+TDD is the development feedback loop. It proves that a test can fail for the intended reason and guides implementation through RED, GREEN, and REFACTOR.
+
+Intermediate RED, GREEN, REFACTOR, and debugging output is transient by default. Agents may summarize decisive commands in the implementation report when useful, but they do not need to persist every development iteration as a formal log.
+
+Only final current-commit required checks are authoritative Gate evidence. The Verification Matrix is a coverage mapping, not a separate executable suite. Build one deduplicated final required-check execution set from the Verification Matrix mappings and configured Pre-Merge required checks.
+
+Each unique command runs once on the final commit, and one result may satisfy multiple Acceptance Criteria or required-check mappings when its scope covers them. Do not rerun an unchanged final-commit command merely because it appears in both sources. Rerun when the evidence commit or integration head changes.
+
+Minipowers verification-before-completion uses that same final Ink verification run. It does not create a second evidence suite. A command used during GREEN may run again after the final commit; the final run is authoritative because it is commit-bound.
+
 ## Fresh Evidence
 
 Completion and merge claims require command output from the current commit. Agent reports, older CI, partial suites, and confidence statements are not evidence.
@@ -35,7 +47,7 @@ Do not invent a local shared secret or HMAC: project rules forbid secrets in har
 
 Resumable Batch completion uses a `batch-complete` JSON Line that binds the Batch ID and reachable commit to a Batch Gate package path and SHA-256. Legacy free-form `review clean` text, missing packages, changed packages, or changed command evidence do not mark a Batch complete.
 
-When the Minipowers Adapter is active, store its task brief, implementation report, diff, findings, raw logs, and review package under `.spec-harness/runs/<change>/batches/<batch>/`. Minipowers prose, self-review, `.git/sdd` files, and task-review verdicts are not fresh evidence and never mark a Batch complete.
+When the Minipowers Adapter is active, store its task brief, optional implementation summary, diff, findings, final required-check logs, and review package under `.spec-harness/runs/<change>/batches/<batch>/`. Minipowers prose, TDD history, self-review, `.git/sdd` files, and task-review verdicts are not fresh evidence and never mark a Batch complete.
 
 ## Pre-Merge Gate
 

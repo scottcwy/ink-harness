@@ -360,10 +360,11 @@ Read the frozen Design and this complete brief before editing. Exact values in t
 
 ## Minipowers Method Contract
 
-- Use Minipowers test-driven-development for behavior changes and preserve RED and GREEN command output.
-- Use systematic-debugging for failures and verification-before-completion before reporting done.
+- Use Minipowers test-driven-development for behavior changes. Observe RED before implementation and GREEN afterward, and keep tests green through REFACTOR. Intermediate RED, GREEN, and REFACTOR output is transient by default and is not Gate evidence; summarize decisive commands in `implementation-report.md` only when useful.
+- Build one deduplicated final required-check execution set from Verification Matrix mappings and configured Pre-Merge checks. Run each unique command once on the final Batch commit; one result may satisfy multiple Acceptance Criteria or required-check mappings when its scope covers them.
+- Use systematic-debugging for failures. Minipowers verification-before-completion uses the same final Ink verification run. Do not run a duplicate suite solely for Minipowers or because the same command appears in multiple mappings.
 - Commit coherent, revertible steps on this Batch branch.
-- Report `DONE`, `DONE_WITH_CONCERNS`, `NEEDS_CONTEXT`, `DESIGN_BLOCKED`, or `BATCH_BLOCKED` with commit SHAs, files, commands, raw evidence paths, and concerns.
+- Report `DONE`, `DONE_WITH_CONCERNS`, `NEEDS_CONTEXT`, `DESIGN_BLOCKED`, or `BATCH_BLOCKED` with commit SHAs, files, commands, final evidence paths, and concerns.
 - Do not dispatch another Implementation Agent.
 
 ## Ink-Harness Control Boundary
@@ -372,7 +373,7 @@ Read the frozen Design and this complete brief before editing. Exact values in t
 - Do not create `docs/minipowers` or `.git/sdd` artifacts.
 - Do not activate Minipowers writing-plans output, subagent-driven-development orchestrator, executing-plans, using-git-worktrees, or finishing-a-development-branch.
 - Do not edit the frozen Design, Plan, `.spec-harness/project.yaml`, approvals, review packages, or progress ledger.
-- Store reports, review inputs, findings, and raw command output under `{destination.parent.relative_to(root).as_posix()}`.
+- Store optional TDD and debugging summaries in `{destination.parent.relative_to(root).as_posix()}/implementation-report.md`; they remain auxiliary. Store only final required-check raw output under `{evidence_dir.relative_to(root).as_posix()}` as Gate evidence.
 - A self-review or Minipowers reviewer report cannot pass Batch Gate; Ink-Harness requires an independent Code Review Agent and formal review package.
 """
 

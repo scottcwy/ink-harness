@@ -15,6 +15,7 @@ from test_config import valid_config
 SKILL_ROOT = Path(__file__).resolve().parents[1]
 MODULE_PATH = SKILL_ROOT / "scripts" / "build_minipowers_task_brief.py"
 CONTRACT_PATH = SKILL_ROOT / "references" / "minipowers-adapter.md"
+EVIDENCE_RULES_PATH = SKILL_ROOT / "references" / "evidence-rules.md"
 REVIEW_BUILDER_PATH = SKILL_ROOT / "scripts" / "build_review_package.py"
 ROUTER_PATH = SKILL_ROOT / "scripts" / "route_phase.py"
 
@@ -187,6 +188,23 @@ class MinipowersTaskBriefTests(unittest.TestCase):
         self.assertRegex(text, r"project_config_sha256: [0-9a-f]{64}")
         self.assertFalse((self.root / "docs/minipowers").exists())
         self.assertFalse((self.root / ".git/sdd").exists())
+
+    def test_task_brief_separates_tdd_feedback_from_final_gate_evidence(self):
+        output = self.build()
+        text = output.read_text(encoding="utf-8")
+        for phrase in (
+            "Observe RED before implementation and GREEN afterward",
+            "keep tests green through REFACTOR",
+            "Intermediate RED, GREEN, and REFACTOR output is transient by default",
+            "not Gate evidence",
+            "same final Ink verification run",
+            "Do not run a duplicate suite solely for Minipowers",
+            "deduplicated final required-check execution set",
+            "Run each unique command once",
+            "final required-check raw output",
+        ):
+            self.assertIn(phrase, text)
+        self.assertNotIn("preserve RED and GREEN command output", text)
 
     def test_rejects_unknown_batch_without_writing(self):
         self.assertIsNotNone(self.module, "build_minipowers_task_brief.py must exist")
@@ -524,6 +542,22 @@ class MinipowersAdapterContractTests(unittest.TestCase):
             "Integration Gate",
         ):
             self.assertIn(phrase, text)
+
+    def test_contracts_define_one_authoritative_final_verification_run(self):
+        adapter = CONTRACT_PATH.read_text(encoding="utf-8")
+        evidence = EVIDENCE_RULES_PATH.read_text(encoding="utf-8")
+        shared_phrases = (
+            "TDD is the development feedback loop",
+            "Intermediate RED, GREEN, REFACTOR, and debugging output is transient by default",
+            "Only final current-commit required checks are authoritative Gate evidence",
+            "verification-before-completion uses that same final Ink verification run",
+            "deduplicated final required-check execution set",
+            "Each unique command runs once",
+            "may satisfy multiple Acceptance Criteria or required-check mappings",
+        )
+        for text in (adapter, evidence):
+            for phrase in shared_phrases:
+                self.assertIn(phrase, text)
 
 if __name__ == "__main__":
     unittest.main()
